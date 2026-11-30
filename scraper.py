@@ -1,8 +1,17 @@
 from bs4 import BeautifulSoup
 import re
+import os
+import certifi
 import cloudscraper
-from curl_cffi import requests as c_requests
+from curl_cffi import requests as c_requests, CurlHttpVersion
 import time
+
+# Если в системе осталась битая переменная CURL_CA_BUNDLE (например, от удалённой
+# установки PostgreSQL), requests не сможет проверить TLS-сертификаты.
+for _var in ('CURL_CA_BUNDLE', 'REQUESTS_CA_BUNDLE'):
+    _path = os.environ.get(_var)
+    if _path and not os.path.exists(_path):
+        os.environ[_var] = certifi.where()
 
 def get_profit_color(discount_text):
     '''
@@ -50,7 +59,7 @@ def get_discounts_modamax():
     
     # так как даже через curl_cffi соединение может отваливаться
     # буду перебирать по очереди разные браузеры, если будут ошибки
-    browsers = ["chrome110", "safari15_5", "chrome100"]
+    browsers = ["chrome110", "safari15_5", "chrome100", "firefox133", "edge99"]
     
     for browser in browsers:
         try:
@@ -58,7 +67,12 @@ def get_discounts_modamax():
             
             # простой запрос с использованием curl_cffi
             # impersonate=browser - скрипт имитирует работу одного из браузеров в списке browsers
-            response = c_requests.get(url, impersonate=browser, timeout=30)
+            response = c_requests.get(
+                url, 
+                impersonate=browser, 
+                timeout=30, 
+                http_version=CurlHttpVersion.V1_1
+            )
            
             if response.status_code != 200:
                 print(f"  [Error] МодаМакс: Ошибка доступа: {response.status_code}")
@@ -275,6 +289,112 @@ def get_discounts_econom():
     except Exception as e:
         print(f'Глобальная ошибка при обработке ЭкономСити: {e}')
         return []        
+
+def get_discounts_adzenne():
+    kramy_url = 'https://second-hand.by/kramy'
+    
+    print(f'  [Info] Адзенне: начинаем краулинг (сбор ссылок и обход по ним)')
+    
+    # список для хранения ссылок для парсинга
+    links_to_parse = []
+    
+    try:
+        response = c_requests.get(kramy_url, impersonate='chrome120', timeout=30)
+        soup = BeautifulSoup(response.text, 'html.parser')
+        
+        # на странице города идут в заголовках h3, магазины - h4
+        # ищу все заголовки в таком порядке, как они идут на странице
+        elements = soup.find_all(['h3', 'h4'])
+        
+        # переменная для определения начала/конца куска с минскими адресами
+        is_minsk_section = False
+        
+        for el in elements:
+            text = el.get_text(strip=True)
+            
+            # если заголовок h3 - город - ищем секцию Минска
+            if el.name == 'h3':
+                if 'Мінск' in text:
+                    is_minsk_section = True
+                else:
+                    is_minsk_section = False
+            
+            # если заголовок h4 и поиск находится в секции Минска - пополняем список ссылок для парсинга
+            elif el.name == 'h4' and is_minsk_section:
+                text = el.get_text(strip=True)
+                if 'Крама па' in text or 'Крама на' in text:
+                    a_tag = el.find('a')
+                    if a_tag:
+                        link = a_tag['href']
+                        raw_address = text.replace('Крама па ', '').replace('Крама на ', '')
+                        links_to_parse.append((link, raw_address))
+        print(f'  [Info] Адзенне: собрано {len(links_to_parse)} ссылок+адресов из Минска.')
+    except Exception as e:
+        print(f'  [Warn] Адзенне: ошибка при сборе ссылок: {e}')
+        return []
+    
+    # обход ссылок из списка
+    results = []
+    
+    # словарь для дешифровки пиктограмм (эмоджи и сокращений) со страниц магазинов  
+    EMOJI_MAP = {
+        '🙂': 'Выходной день',
+        '👵': 'День сеньора',
+        'NEW!': 'Новое поступление'
+    }
+    
+    for url, raw_addr in links_to_parse:
+        time.sleep(0.5)
+        
+        try:
+            # очистка адреса
+            clean_address = raw_addr.replace('Крама па ', '').replace("Крама на ", "")
+            full_address = f'Мiнск, {clean_address}'
+            
+            # запрос по ссылке
+            r = c_requests.get(url, impersonate='chrome120', timeout=20)
+            shop_soup = BeautifulSoup(r.text, 'html.parser')
+            
+            # ищу ячейку сегодняшнего дня
+            today_cell = shop_soup.find('td', class_='simcal-today')
+            discount_text = ''
+            
+            today_cell_classes = today_cell.get('class', [])
+            
+            if 'simcal-today-has-events' in today_cell_classes:
+                # ищу заголовок предложения
+                titles = today_cell.find_all(class_='simcal-event-title')
+                events = []
+                
+                for t in titles:
+                    txt = t.get_text(strip=True)
+                    # если текст - из словаря - заменяю на нужный текст
+                    if txt in EMOJI_MAP:
+                        events.append(f'{txt} ({EMOJI_MAP[txt]})')
+                    elif txt:
+                        events.append(txt)
+                
+                if events:
+                    discount_text = ' + '.join(events)
+            else:
+                discount_text = 'Нет специальных предложений.'
+            
+            results.append(
+                {
+                    'shop_name': 'Адзенне',
+                    'address': full_address,
+                    'discount': discount_text,
+                    'color': get_profit_color(discount_text)
+                }
+            )
+            print(f"    [Debug] Адзенне: {clean_address} -> {discount_text}")
+        
+        except Exception as e:
+            print(f'  [Error] Адзенне: Сбой парсинга на адресе {raw_addr}: {e}')
+            continue
+    
+    return results
+
     
 def get_discounts():
     all_shops = []
@@ -284,5 +404,8 @@ def get_discounts():
     
     print("Парсим магазин 2 (ЭкономСити)...")
     all_shops.extend(get_discounts_econom())
+    
+    print('Парсим магазин 3 (Адзенне)...')
+    all_shops.extend(get_discounts_adzenne())
     
     return all_shops
