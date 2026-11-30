@@ -24,9 +24,15 @@
   - ЭкономСити — 19;
   - Адзенне — 13.
 - Парсер МодаМакс в коде есть, но данных этой сети в базе сейчас **нет**.
-- QGIS 3.42.3 установлен; QGIS-проект и публикация в CoGIS ещё не сделаны.
+- QGIS 3.42.3 установлен. Локальный проект собран: `qgis/secondhand_local.qgz`
+  (слой `public.shops`, стиль, подписи, алиасы, attribution OSM), стиль отдельно
+  в `qgis/secondhand_shops.qml`, пересборка — `qgis/build_project.py`
+  (PyQGIS, пароль в проект не попадает). Публикация в CoGIS ещё не сделана.
 - Есть свой **CoGIS Server/Portal** с доступом к Manager и конструктору.
   Продакшн-база будет на одной инфраструктуре с CoGIS, обновление — по cron.
+  Развёртывание на VM отложено до завершения локальных работ: сначала нужно
+  рабочее обновление данных (Этап D), импорт CSV (Этап C) и дополнительные
+  атрибуты объектов (Этап B).
 - Дамп базы с PostGIS и `geom`: `backups/secondhand_map_2026-11-30.dump`.
   Каталог `backups/` и файлы `*.dump` исключены из git.
 - Блок аналитики (диаграмма Вороного, `analytics.py`, `/api/voronoi`)
@@ -88,7 +94,7 @@ CoGIS Mobile
 | `backups/` | Локальные дампы БД, в git не попадают. |
 | `Дорожная карта проекта.docx` | План развития проекта и заметки по аналитическим фичам на будущее. |
 | `venv/`, `__pycache__/` | Служебные каталоги, не редактировать. |
-| `qgis/` (план) | QGIS-проект `.qgz` со стилями и карточками. |
+| `qgis/` | QGIS-проект `secondhand_local.qgz`, стиль `secondhand_shops.qml`, превью и скрипт сборки `build_project.py`. |
 | `scripts/` (план) | Импорт CSV, служебные скрипты обновления и бэкапа. |
 | `sql/` (план) | Миграции схемы: геометрия, контакты, часы, фото. |
 
@@ -148,6 +154,9 @@ PostgreSQL/PostGIS. Не возвращать Flask и `/api/shops` без яв�
 
 # перенос из shops.db (создаст БД и таблицу при необходимости)
 .\venv\Scripts\python.exe migrate_sqlite_to_pg.py
+
+# пересобрать QGIS-проект (PyQGIS, пароль в проект не пишется)
+& 'C:\Program Files\QGIS 3.42.3\bin\python-qgis.bat' qgis\build_project.py
 
 # подключиться к базе
 $url = (Get-Content .env | Where-Object { $_ -like 'DATABASE_URL=*' } | Select-Object -First 1) -split '=', 2 | Select-Object -Last 1
@@ -209,10 +218,12 @@ Get-Service postgresql-x64-18
 ### Этап A. Быстрый пилот на локальной машине
 
 1. PostGIS установлен, `geom` и GiST-индекс созданы.
-2. Подключить QGIS к PostgreSQL, добавить слой `shops`.
+2. Подключить QGIS к PostgreSQL, добавить слой `shops`. — **сделано**
+   (`qgis/build_project.py`, слой из `public.shops`).
 3. Стилизация: иконки по сетям, цвет по `color`, подписи, display name,
-   русские алиасы полей, метаданные и attribution OSM/Nominatim.
-4. Сохранить `qgis/secondhand_local.qgz`.
+   русские алиасы полей, метаданные и attribution OSM/Nominatim. — **сделано**.
+4. Сохранить `qgis/secondhand_local.qgz`. — **сделано** (плюс стиль
+   `qgis/secondhand_shops.qml` и превью `qgis/preview_points.png`).
 5. После завершения локальной работы — дамп БД, развернуть на VM, переписать
    подключение в проекте, загрузить QGS в CoGIS Server.
 6. Собрать приложение в CoGIS Portal: карта, фильтры, карточки.

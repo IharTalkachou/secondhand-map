@@ -10,7 +10,10 @@ Flask-приложение и HTTP-API удалены: локальный про
 - В базе 32 магазина: ЭкономСити — 19, Адзенне — 13.
 - PostgreSQL 18.3 + PostGIS 3.7.0, у таблицы `shops` есть `geom` (Point, 4326)
   и GiST-индекс.
-- QGIS 3.42.3 установлен; QGIS-проект и публикация в CoGIS — следующие этапы.
+- QGIS 3.42.3 установлен; локальный проект собран — `qgis/secondhand_local.qgz`
+  (слой `public.shops`, стиль, подписи, алиасы, attribution OSM), стиль отдельно
+  в `qgis/secondhand_shops.qml`, сборка — `qgis/build_project.py`. Публикация
+  в CoGIS — следующий этап.
 - Дамп базы с геометрией: `backups/secondhand_map_2026-11-30.dump`
   (каталог `backups/` в git не попадает).
 
@@ -32,11 +35,12 @@ Flask-приложение и HTTP-API удалены: локальный про
 | `migrate_sqlite_to_pg.py` | Перенос данных из `shops.db` в PostgreSQL |
 | `POSTGRES.md` | Шпаргалка по PostgreSQL, PostGIS, ролям и дампам |
 | `AGENTS.md` | Контекст проекта: состояние, модель данных, правила, план этапов |
+| `qgis/` | QGIS-проект `secondhand_local.qgz`, стиль `.qml`, скрипт сборки `build_project.py` |
 | `backups/` | Локальные дампы БД (игнорируются git) |
 | `shops.db` | Старая SQLite-база, архив и источник миграции |
 
-Планируемые каталоги: `qgis/` (проект `.qgz`), `scripts/` (импорт CSV,
-обслуживание), `sql/` (миграции схемы).
+Планируемые каталоги: `scripts/` (импорт CSV, обслуживание), `sql/` (миграции
+схемы).
 
 ## Настройка
 
@@ -84,6 +88,19 @@ Flask-приложение и HTTP-API удалены: локальный про
 удалять свои магазины.
 
 ## Работа в QGIS
+
+Локальный проект уже собран: `qgis/secondhand_local.qgz` (слой `public.shops`,
+стиль, подписи, алиасы, attribution). Подробности и пересборка — в
+`qgis/README.md`:
+
+```powershell
+& 'C:\Program Files\QGIS 3.42.3\bin\python-qgis.bat' qgis\build_project.py
+```
+
+Пароль в проект не записывается: учётные данные хранятся в профиле QGIS
+(auth-конфиг), иначе QGIS спросит пароль при открытии.
+
+Ручная настройка, если понадобится с нуля:
 
 1. Подключиться к PostgreSQL: `localhost`, порт `5432`, база `secondhand_map`,
    схема `public`.
