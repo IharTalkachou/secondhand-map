@@ -9,3 +9,6 @@ shops.db
 backups/
 *.dump
 *.backup
+
+# Логи прогонов парсера
+logs/

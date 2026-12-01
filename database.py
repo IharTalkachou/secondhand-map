@@ -1,7 +1,14 @@
+import os
+import sys
 import time
+from contextlib import contextmanager
+from datetime import datetime
 
 from db import ensure_database, get_connection
 from scraper import get_discounts
+
+# Каталог с логами прогонов (создаётся автоматически, в git не попадает)
+LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logs')
 
 CORRECTIONS = {
     'Минск, ул. Ангарская, 36А': (53.871291, 27.685107),
@@ -14,6 +21,88 @@ CORRECTIONS = {
     'Мiнск, пр. Партызанскiм, 56/2': (53.873611, 27.631442),
     'Мiнск, вул. В. Харужай, 8 (Камароўка)': (53.919770, 27.577381)
 }
+
+
+class _Tee:
+    '''Поток, который пишет одновременно в консоль и в файл лога.'''
+
+    def __init__(self, *streams):
+        self._streams = streams
+
+    def write(self, data):
+        for stream in self._streams:
+            encoding = getattr(stream, 'encoding', None) or 'utf-8'
+            try:
+                stream.write(data)
+            except UnicodeEncodeError:
+                # консоль под Windows может не поддерживать эмодзи —
+                # пишем символы-заменители вместо падения всего прогона
+                stream.write(data.encode(encoding, 'replace').decode(encoding))
+        return len(data)
+
+    def flush(self):
+        for stream in self._streams:
+            stream.flush()
+
+    def isatty(self):
+        return False
+
+
+@contextmanager
+def run_log():
+    '''
+    Записывает весь вывод прогона (парсер + запись в БД) в файл
+    logs/run_<дата>_<время>.log. Путь к файлу доступен в блоке with.
+    '''
+    os.makedirs(LOG_DIR, exist_ok=True)
+    path = os.path.join(
+        LOG_DIR, datetime.now().strftime('run_%Y-%m-%d_%H-%M-%S.log')
+    )
+
+    original_out, original_err = sys.stdout, sys.stderr
+    with open(path, 'w', encoding='utf-8') as log_file:
+        sys.stdout = _Tee(original_out, log_file)
+        sys.stderr = _Tee(original_err, log_file)
+        try:
+            print(f'=== Прогон начат: {datetime.now():%Y-%m-%d %H:%M:%S} ===')
+            yield path
+        except BaseException as e:
+            print(f'=== Прогон прерван: {type(e).__name__}: {e} ===')
+            raise
+        finally:
+            print(f'=== Прогон завершён: {datetime.now():%Y-%m-%d %H:%M:%S} ===')
+            sys.stdout, sys.stderr = original_out, original_err
+
+
+def count_by_network(conn):
+    '''Возвращает количество магазинов в базе по сетям.'''
+    with conn.cursor() as cursor:
+        cursor.execute(
+            'SELECT shop_name, count(*) AS cnt FROM shops '
+            'GROUP BY shop_name ORDER BY shop_name'
+        )
+        return cursor.fetchall()
+
+
+def data_fingerprint(conn):
+    '''
+    Возвращает отпечаток содержимого таблицы shops (без updated_at):
+    хеш от названий, адресов, скидок, цветов и координат.
+    По нему видно, воспроизводится ли набор данных от прогона к прогону.
+    '''
+    with conn.cursor() as cursor:
+        cursor.execute('''
+            SELECT
+                count(*) AS cnt,
+                md5(string_agg(
+                    shop_name || '|' || address || '|' ||
+                    coalesce(discount, '') || '|' || coalesce(color, '') || '|' ||
+                    coalesce(lat::text, '') || '|' || coalesce(lon::text, ''),
+                    E'\\n' ORDER BY shop_name, address
+                )) AS fingerprint
+            FROM shops
+        ''')
+        return cursor.fetchone()
 
 
 def init_db():
@@ -182,12 +271,48 @@ def save_to_db(scraped_data):
 
 
 if __name__ == '__main__':
-    init_db()
+    with run_log() as log_path:
+        try:
+            print(f'Файл лога: {log_path}')
 
-    print('Парсинг данных с сайтов...')
-    all_data = get_discounts()
+            init_db()
 
-    if all_data:
-        save_to_db(all_data)
-    else:
-        print('Парсинг не удался или список пуст.')
+            # срез базы до обновления — нужен для сравнения после прогона
+            conn = get_connection()
+            try:
+                print('Срез базы до обновления:')
+                for row in count_by_network(conn):
+                    print(f"  {row['shop_name']}: {row['cnt']}")
+                fp = data_fingerprint(conn)
+                print(f"  Всего: {fp['cnt']}, отпечаток: {fp['fingerprint']}")
+            finally:
+                conn.close()
+
+            print('Парсинг данных с сайтов...')
+            all_data = get_discounts()
+
+            # сколько записей вернула каждая сеть — видно, кто сломался
+            parsed_counts = {}
+            for item in all_data:
+                name = item.get('shop_name', 'Unknown')
+                parsed_counts[name] = parsed_counts.get(name, 0) + 1
+            print('Получено парсером по сетям:')
+            for name in sorted(parsed_counts):
+                print(f'  {name}: {parsed_counts[name]}')
+
+            if all_data:
+                save_to_db(all_data)
+
+                conn = get_connection()
+                try:
+                    print('Срез базы после обновления:')
+                    for row in count_by_network(conn):
+                        print(f"  {row['shop_name']}: {row['cnt']}")
+                    fp = data_fingerprint(conn)
+                    print(f"  Всего: {fp['cnt']}, отпечаток: {fp['fingerprint']}")
+                finally:
+                    conn.close()
+            else:
+                print('Парсинг не удался или список пуст.')
+        finally:
+            print(f'Лог прогона сохранён: {log_path}')
