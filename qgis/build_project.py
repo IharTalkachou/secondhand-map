@@ -63,6 +63,10 @@ ICONS = {
     "МодаМакс": ICON_DIR / "modamax.svg",
     "ЭкономСити": ICON_DIR / "econom.svg",
     "Адзенне": ICON_DIR / "adzenne.svg",
+    "Мегахенд": ICON_DIR / "megahend.svg",
+    "Happy Hand": ICON_DIR / "happyhand.svg",
+    "Э-Класс": ICON_DIR / "eclass.svg",
+    "the ШМОТКИ": ICON_DIR / "shmotki.svg",
 }
 
 AUTH_NAME = "secondhand_map (локальный пилот)"
@@ -256,7 +260,7 @@ def apply_style(layer: QgsVectorLayer) -> None:
     ]
     renderer = QgsCategorizedSymbolRenderer("shop_name", categories)
     layer.setRenderer(renderer)
-    log("стиль применён: SVG-иконки сетей (МодаМакс, ЭкономСити, Адзенне)")
+    log(f"стиль применён: SVG-иконки сетей ({', '.join(ICONS)})")
 
 
 def apply_labels(layer: QgsVectorLayer) -> None:

@@ -313,6 +313,80 @@ BEGIN
             PERFORM ingest.stage_offer(p_run_id, v_src.id, v_offer);
             v_parsed_n := v_parsed_n + 1;
         END LOOP;
+    ELSIF v_src.code = 'megahend' THEN
+        v_links := py.parse_megahend_listing(v_body);
+
+        IF v_links->>'error' IS NOT NULL THEN
+            INSERT INTO ingest.parse_events (run_id, level, source_code, url, message)
+            VALUES (p_run_id, 'error', v_src.code, v_src.base_url, v_links->>'error');
+            RETURN jsonb_build_object(
+                'status', 'failed', 'error', v_links->>'error',
+                'fetched', 1, 'parsed', 0, 'skipped', 0, 'errors', 1, 'daily', 0);
+        END IF;
+
+        FOR v_item IN SELECT * FROM jsonb_array_elements(coalesce(v_links->'links', '[]'::jsonb)) LOOP
+            PERFORM pg_sleep(0.5);
+            v_page := py.fetch(v_item->>'url', '{}'::jsonb, 25);
+            v_fetched := v_fetched + 1;
+
+            IF v_page->>'error' IS NOT NULL
+               OR coalesce((v_page->>'status')::int, 0) <> 200
+               OR length(coalesce(v_page->>'body', '')) < 1000 THEN
+                v_errors := v_errors + 1;
+                INSERT INTO ingest.parse_events (run_id, level, source_code, url, message)
+                VALUES (p_run_id, 'warn', v_src.code, v_item->>'url',
+                        coalesce(v_page->>'error', 'не удалось скачать страницу магазина'));
+                CONTINUE;
+            END IF;
+
+            INSERT INTO ingest.raw_pages (run_id, source_id, url, http_status, content_hash, body)
+            VALUES (p_run_id, v_src.id, v_item->>'url', (v_page->>'status')::int,
+                    md5(v_page->>'body'), v_page->>'body');
+
+            v_shop := py.parse_megahend_shop(v_page->>'body');
+            IF v_shop->>'error' IS NOT NULL OR coalesce(v_shop->>'address', '') = '' THEN
+                v_errors := v_errors + 1;
+                INSERT INTO ingest.parse_events (run_id, level, source_code, url, message)
+                VALUES (p_run_id, 'warn', v_src.code, v_item->>'url',
+                        coalesce(v_shop->>'error', 'не удалось разобрать магазин'));
+                CONTINUE;
+            END IF;
+
+            -- сегодняшняя скидка из календаря
+            v_title := 'Нет данных об акциях';
+            FOR v_event IN SELECT * FROM jsonb_array_elements(coalesce(v_shop->'offers', '[]'::jsonb)) LOOP
+                IF (v_event->>'date')::date = current_date THEN
+                    v_title := v_event->>'discount';
+                    EXIT;
+                END IF;
+            END LOOP;
+
+            v_offer := jsonb_build_object(
+                'shop_name', v_src.name,
+                'address', v_shop->>'address',
+                'discount', v_title,
+                'source_url', v_item->>'url',
+                'external_id', v_item->>'url'
+            );
+            PERFORM ingest.stage_offer(p_run_id, v_src.id, v_offer);
+            v_parsed_n := v_parsed_n + 1;
+
+            -- скидки по дням на 3-недельный цикл
+            FOR v_event IN SELECT * FROM jsonb_array_elements(coalesce(v_shop->'offers', '[]'::jsonb)) LOOP
+                v_date := (v_event->>'date')::date;
+                IF v_date < current_date THEN
+                    CONTINUE;
+                END IF;
+                PERFORM ingest.stage_daily_offer(
+                    p_run_id, v_src.id,
+                    py.normalize_address(v_shop->>'address'),
+                    v_date,
+                    py.event_kind(v_event->>'discount'),
+                    v_event->>'discount',
+                    v_item->>'url');
+                v_daily_n := v_daily_n + 1;
+            END LOOP;
+        END LOOP;
     END IF;
 
     RETURN jsonb_build_object(

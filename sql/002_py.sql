@@ -374,11 +374,106 @@ return json.dumps({'discount': discount, 'raw_discount': raw_discount},
                   ensure_ascii=False)
 $$ LANGUAGE plpython3u;
 
+-- Список магазинов Мегахенд в Минске
+CREATE OR REPLACE FUNCTION py.parse_megahend_listing(html text) RETURNS jsonb AS $$
+import sys, json
+from urllib.parse import urljoin
+
+_LIBS = r'F:\secondhand-map\py313_libs'
+if _LIBS not in sys.path:
+    sys.path.insert(0, _LIBS)
+from bs4 import BeautifulSoup
+
+BASE = 'https://mega-hand.by'
+soup = BeautifulSoup(html or '', 'html.parser')
+links = []
+seen = set()
+
+for a_tag in soup.find_all('a', href=True):
+    href = a_tag['href']
+    if '/magaziny/' not in href:
+        continue
+    normal = href.rstrip('/')
+    if normal.endswith('/magaziny') or normal.endswith('/magaziny/minsk'):
+        continue
+    # минские магазины: slug содержит -v-minske или lozhinskaya
+    if '-v-minske' not in normal and 'lozhinskaya' not in normal:
+        continue
+    url = urljoin(BASE, href)
+    if url in seen:
+        continue
+    seen.add(url)
+    links.append({
+        'url': url,
+        'address': ' '.join(a_tag.get_text(' ', strip=True).split()),
+    })
+
+if not links:
+    return json.dumps({'links': [], 'error': 'не найдены магазины Минска'},
+                      ensure_ascii=False)
+
+return json.dumps({'links': links}, ensure_ascii=False)
+$$ LANGUAGE plpython3u;
+
+-- Магазин Мегахенд: адрес и inline-календарь скидок
+CREATE OR REPLACE FUNCTION py.parse_megahend_shop(html text) RETURNS jsonb AS $$
+import sys, json, re
+
+_LIBS = r'F:\secondhand-map\py313_libs'
+if _LIBS not in sys.path:
+    sys.path.insert(0, _LIBS)
+from bs4 import BeautifulSoup
+
+soup = BeautifulSoup(html or '', 'html.parser')
+block = soup.select_one('div.top_shop_right')
+if not block:
+    return json.dumps({'error': 'не найден блок магазина top_shop_right'},
+                      ensure_ascii=False)
+
+text = ' '.join(block.get_text(' ', strip=True).split())
+address = re.split(r'\s+(?:Ежедневно|В день|\+375|Тел)', text, maxsplit=1)[0]
+address = re.sub(r'^г\.\s*', '', address)
+address = address.replace('"', '').replace('«', '').replace('»', '')
+address = re.split(
+    r'\s+(?:ТЦ|ТРЦ|ТД|2-ой|2-й|3-й|цокольный|этаж)\b',
+    address, flags=re.IGNORECASE)[0]
+address = re.sub(r'\bд\.\s*', '', address)
+address = re.sub(r'(\d+)\s*/\s*([А-Яа-яA-Za-z])', r'\1\2', address)
+address = re.sub(r'\s+', ' ', address).strip(' ,')
+
+if not address.lower().startswith('минск'):
+    address = 'Минск, ' + address
+
+offers = []
+for script in soup.find_all('script'):
+    content = script.string or script.get_text() or ''
+    if 'eventCalendar' not in content:
+        continue
+    pattern = re.compile(
+        r'\{\s*"date"\s*:\s*"(\d{4}-\d{2}-\d{2})[^"]*"\s*,\s*'
+        r'"class"\s*:\s*"([^"]*)"\s*,\s*"skidka"\s*:\s*"([^"]*)"\s*\}',
+        re.S)
+    for match in pattern.finditer(content):
+        offers.append({
+            'date': match.group(1),
+            'discount': match.group(3).strip(),
+            'class': match.group(2).strip(),
+        })
+    break
+
+if not offers:
+    return json.dumps({'error': 'не найден календарь скидок'},
+                      ensure_ascii=False)
+
+return json.dumps({'address': address, 'offers': offers}, ensure_ascii=False)
+$$ LANGUAGE plpython3u;
+
+
 -- Вид события по тексту (для календарей и расписаний)
 CREATE OR REPLACE FUNCTION py.event_kind(title text) RETURNS text AS $$
 text = (title or '').strip().lower()
 raw = title or ''
-if 'new!' in text or 'новый товар' in text:
+if 'new!' in text or 'новый товар' in text or 'завоз' in text:
     return 'new_goods'
 if 'люкс' in text:
     return 'lux'

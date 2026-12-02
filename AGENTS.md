@@ -16,13 +16,16 @@
   - PL/Python (`py.*`) — загрузка страниц, разбор, нормализация адресов;
   - PL/pgSQL (`ingest.*`) — журнал, upsert, история, деактивация;
   - точка входа — `CALL ingest.run_all('cron')`.
-- В базе **56 магазинов**: МодаМакс — 24, ЭкономСити — 20, Адзенне — 12.
+- В базе **66 магазинов**: МодаМакс — 24, ЭкономСити — 20, Адзенне — 12,
+  Мегахенд — 5, Happy Hand — 3, Э-Класс — 1, the ШМОТКИ — 1.
+  У Happy Hand, Э-Класс и the ШМОТКИ пока только точки, без сбора акций.
   МодаМакс снова собирается (в ноябре парсер не отдавал данные).
 - Схемы:
   - `catalog` — справочники и данные: `shop_sources`, `shop_changes`,
-    `geocode_overrides`, `geocode_queue`;
+    `shop_offers`, `microdistricts`, `geocode_overrides`, `geocode_queue`;
   - `ingest` — журнал и промежуточные данные: `parse_runs`,
-    `parse_run_sources`, `parse_events`, `raw_pages`, `staged_offers`;
+    `parse_run_sources`, `parse_events`, `raw_pages`, `staged_offers`,
+    `staged_offers_daily`;
   - `py` — PL/Python-функции;
   - `public` — рабочая таблица `shops` (чтобы не ломать QGIS) и представления.
 - Вместо удаления используется деактивация (`is_active`), история изменений —
@@ -31,14 +34,15 @@
 - Геокодинг **ручной**: новые точки без координат попадают в
   `catalog.geocode_queue`; экспорт/импорт CSV —
   `scripts/geocode_export.py` и `scripts/geocode_import.py`.
-- Предложения по датам: `catalog.shop_offers` (268 записей на 02.12.2026).
+- Предложения по датам: `catalog.shop_offers` (403 записи на 02.12.2026).
   Адзенне отдаёт календарь на месяц, МодаМакс — цену на сегодня и события
-  «Новый товар»/«Люкс», ЭкономСити — только сегодня.
+  «Новый товар»/«Люкс», Мегахенд — календарь на 3 недели, ЭкономСити —
+  только сегодня.
 - Аналитика: `catalog.nearest_shops` (радиус 1000 м, иначе 5 ближайших),
   `catalog.microdistrict_scores`; 37 центров микрорайонов из OSM в
   `catalog.microdistricts`.
-- QGIS-проект пересобран: 56 объектов, SVG-иконки сетей, подписи окрашены
-  по выгодности и видны при масштабе крупнее 1:100000.
+- QGIS-проект пересобран: 66 объектов, 7 сетей с SVG-иконками, подписи
+  окрашены по выгодности и видны при масштабе крупнее 1:100000.
 - PostgreSQL 18.3 + PostGIS 3.7.0. PL/Python собран под Python 3.13
   (`C:\Program Files\Python313`), `beautifulsoup4` лежит в `py313_libs/`
   (в git не попадает).
@@ -91,12 +95,13 @@ cron на облачной VM (каждые 6 ч; локально — вруч�
 | Путь | Назначение |
 |---|---|
 | `sql/001_schema.sql` | Схемы, реестр источников, журналы, снапшоты, очередь геокодинга, новые поля `shops` |
-| `sql/002_py.sql` | PL/Python: `py.fetch`, `py.parse_modamax`, `py.parse_econom`, `py.parse_adzenne_listing`, `py.parse_adzenne_shop`, `py.parse_adzenne_calendar`, `py.parse_modamax_events`, `py.color_for`, `py.classify_discount`, `py.event_kind`, `py.normalize_address`, `py.city_of` |
+| `sql/002_py.sql` | PL/Python: `py.fetch`, `py.parse_modamax`, `py.parse_econom`, `py.parse_adzenne_listing`, `py.parse_adzenne_shop`, `py.parse_adzenne_calendar`, `py.parse_modamax_events`, `py.parse_megahend_listing`, `py.parse_megahend_shop`, `py.color_for`, `py.classify_discount`, `py.event_kind`, `py.normalize_address`, `py.city_of` |
 | `sql/003_backfill.sql` | Заполнение новых полей, уникальность, выравнивание identity, ручные координаты |
 | `sql/004_ingest.sql` | `ingest.stage_offer`, `stage_daily_offer`, `log_change`, `collect_source`, `apply_source`, `run_all`, `health`, `fingerprint`, `cleanup` |
 | `sql/005_views.sql` | `v_shops_active`, `v_shops_all`, `v_last_runs`, `v_geocode_queue`, `v_parse_events` |
 | `sql/006_offers.sql` | `v_shop_offers`, `v_offers_7d`, `catalog.offers_on(date)`, `v_offer_dates` |
 | `sql/007_analytics.sql` | `catalog.microdistricts`, `nearest_shops`, `nearest_microdistrict`, `microdistrict_scores`, `v_microdistrict_scores` |
+| `sql/008_new_networks.sql` | Источники и точки Мегахенд, Happy Hand, Э-Класс, the ШМОТКИ |
 | `data/minsk_microdistricts.geojson` | 37 центров микрорайонов Минска из OSM (ODbL) |
 | `scripts/apply_sql.ps1` | Применение миграций по порядку |
 | `scripts/install_plpython_deps.ps1` | Установка `beautifulsoup4` для Python 3.13 и права для NetworkService |
@@ -259,14 +264,13 @@ powershell -NoProfile -File scripts\run_ingest.ps1
     цен нет, только события; у ЭкономСити нет будущих данных. События
     (`new_goods`, `lux`, `senior`, `weekend`) не входят в score — для будущей
     даты район может иметь score 0, если есть только события; это осознанно.
-16. Найдены, но не подключены: **Мегахенд** (5 точек в Минске, на страницах
-    магазинов есть inline-календарь с ценами на 3-недельный цикл — самый
-    перспективный кандидат), **Happy Hand** (3 точки на сайте: Пулихова 21,
-    Логойский тракт 15/1, Могилевская 5; дни завоза, скидки до 60%, без
-    дневных цен), **Э-Класс** (Восточная 125) и **the ШМОТКИ**
-    (Червякова 62) — только точки.
-17. Календарь Мегахенд встроен в HTML как inline JSON (`data` с `date` и
-    `skidka`), парсер ещё не написан.
+16. Happy Hand, Э-Класс и the ШМОТКИ добавлены **только точками**
+    (`enabled = false`, акции не собираются). У Happy Hand на сайте есть дни
+    завоза, у Э-Класс и the ШМОТКИ структурированных данных нет.
+17. Мегахенд подключён: 5 точек и inline-календарь на 3 недели
+    (135 предложений). «НОВЫЙ ЗАВОЗ» в календаре — событие `new_goods`,
+    а не скидка. Координаты новых точек получены через Nominatim и требуют
+    визуальной проверки в QGIS.
 
 ## План развития
 
@@ -311,15 +315,16 @@ PostgreSQL + PostGIS на VM рядом с CoGIS, роли `parser` (запис�
   `catalog.offers_on`);
 - SVG-иконки сетей, цветные подписи, видимость подписей с 1:100000;
 - `catalog.nearest_shops` (1000 м / 5 ближайших);
-- 37 центров микрорайонов OSM и `catalog.microdistrict_scores`.
+- 37 центров микрорайонов OSM и `catalog.microdistrict_scores`;
+- 66 магазинов и 7 сетей; Мегахенд с календарём на 3 недели;
+  Happy Hand, Э-Класс и the ШМОТКИ — точками.
 
 Дальше:
-1. Подключить **Мегахенд** (5 точек): inline-календарь с ценами на 3 недели.
-2. Подключить **Happy Hand** (3 точки): адреса и дни завоза, без дневных цен.
-3. Добавить точки Э-Класс и the ШМОТКИ (только адреса).
-4. Заменить центры микрорайонов на официальные полигоны, уточнить формулу
+1. Проверить координаты новых точек в QGIS.
+2. Добавить Happy Hand события дней завоза (без дневных цен).
+3. Заменить центры микрорайонов на официальные полигоны, уточнить формулу
    оценки и принадлежность магазинов.
-5. Сделать в CoGIS Portal селектор даты (сегодня / завтра / 7 дней),
+4. Сделать в CoGIS Portal селектор даты (сегодня / завтра / 7 дней),
    кнопку «рядом со мной» и карточку микрорайона.
 
 ## В начале новой сессии

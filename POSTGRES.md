@@ -225,7 +225,7 @@ SELECT count(*) AS rows, count(geom) AS with_geom FROM shops;
 
 | Схема | Содержимое |
 |---|---|
-| `public` | рабочая таблица `shops` (56 строк) и представления `v_*` |
+| `public` | рабочая таблица `shops` (66 строк) и представления `v_*` |
 | `catalog` | `shop_sources`, `shop_changes`, `shop_offers`, `microdistricts`, `geocode_overrides`, `geocode_queue` |
 | `ingest` | `parse_runs`, `parse_run_sources`, `parse_events`, `raw_pages`, `staged_offers`, `staged_offers_daily` |
 | `py` | PL/Python-функции загрузки и разбора |
@@ -251,8 +251,9 @@ SELECT count(*) AS rows, count(geom) AS with_geom FROM shops;
 **Индексы:** `shops_pkey` по `id`, уникальный `shops_source_norm_uidx`
 по `(source_id, address_norm)`, GiST `shops_geom_gix` по `geom`.
 
-**Данные по сетям:** МодаМакс — 24, ЭкономСити — 20, Адзенне — 12.
-У всех 56 строк заполнена `geom`.
+**Данные по сетям:** МодаМакс — 24, ЭкономСити — 20, Адзенне — 12,
+Мегахенд — 5, Happy Hand — 3, Э-Класс — 1, the ШМОТКИ — 1.
+У всех 66 строк заполнена `geom`.
 
 **Расширения:** `plpgsql`, `postgis`, `plpython3u`.
 
