@@ -226,8 +226,8 @@ SELECT count(*) AS rows, count(geom) AS with_geom FROM shops;
 | Схема | Содержимое |
 |---|---|
 | `public` | рабочая таблица `shops` (56 строк) и представления `v_*` |
-| `catalog` | `shop_sources`, `shop_changes`, `geocode_overrides`, `geocode_queue` |
-| `ingest` | `parse_runs`, `parse_run_sources`, `parse_events`, `raw_pages`, `staged_offers` |
+| `catalog` | `shop_sources`, `shop_changes`, `shop_offers`, `microdistricts`, `geocode_overrides`, `geocode_queue` |
+| `ingest` | `parse_runs`, `parse_run_sources`, `parse_events`, `raw_pages`, `staged_offers`, `staged_offers_daily` |
 | `py` | PL/Python-функции загрузки и разбора |
 
 **Структура `public.shops` (кратко):**
@@ -296,6 +296,46 @@ powershell -NoProfile -File scripts\run_ingest.ps1
   процедура делает `COMMIT` между фазами.
 - Сеть, вернувшая неполную выдачу, не деактивирует свои магазины: статус
   прогона становится `partial`, данные остаются.
+
+## 4b. Предложения по датам и аналитика
+
+```sql
+-- какие даты заполнены на неделю
+SELECT * FROM public.v_offer_dates;
+
+-- предложения на завтра
+SELECT * FROM catalog.offers_on(current_date + 1);
+
+-- всё на 7 дней
+SELECT * FROM public.v_offers_7d;
+
+-- ближайшие магазины: lon, lat, радиус (м), запасной лимит, дата
+SELECT * FROM catalog.nearest_shops(27.560, 53.900, 1000, 5);
+SELECT * FROM catalog.nearest_shops(27.560, 53.900, 1000, 5, current_date + 1);
+
+-- микрорайоны: ближайший и оценка
+SELECT catalog.nearest_microdistrict(27.560, 53.900);
+SELECT * FROM catalog.microdistrict_scores() ORDER BY score DESC;
+SELECT * FROM public.v_microdistrict_scores;
+```
+
+Таблицы:
+
+- `catalog.shop_offers` — предложения и события по датам
+  (`kind`: percent / price / price_per_kg / new_goods / lux / senior /
+  weekend / other);
+- `catalog.microdistricts` — 37 центров микрорайонов (точки OSM).
+
+Импорт микрорайонов:
+
+```powershell
+.\venv\Scripts\python.exe scripts\import_microdistricts.py --dry-run
+.\venv\Scripts\python.exe scripts\import_microdistricts.py
+```
+
+Важно: микрорайоны — это **центры**, а не полигоны; принадлежность магазина
+определяется по ближайшему центру. Для точных границ нужны официальные
+полигоны Минска.
 
 ## 5. Полезные запросы к shops
 

@@ -16,3 +16,6 @@ logs/
 # Зависимости PL/Python (Python 3.13) и файлы ручного геокодинга
 py313_libs/
 exports/
+
+# Служебная база стилей QGIS
+symbology-style.db

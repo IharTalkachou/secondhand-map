@@ -373,3 +373,165 @@ discount = ' '.join(discount.split())
 return json.dumps({'discount': discount, 'raw_discount': raw_discount},
                   ensure_ascii=False)
 $$ LANGUAGE plpython3u;
+
+-- Вид события по тексту (для календарей и расписаний)
+CREATE OR REPLACE FUNCTION py.event_kind(title text) RETURNS text AS $$
+text = (title or '').strip().lower()
+raw = title or ''
+if 'new!' in text or 'новый товар' in text:
+    return 'new_goods'
+if 'люкс' in text:
+    return 'lux'
+if 'сеньор' in text or '\U0001F475' in raw:
+    return 'senior'
+if 'выходной' in text or '\U0001F642' in raw:
+    return 'weekend'
+if '%' in text:
+    return 'percent'
+if 'руб' in text or 'р.' in text:
+    return 'price'
+return 'other'
+$$ LANGUAGE plpython3u;
+
+-- Календарь магазина Адзенне на месяц: дни и события
+CREATE OR REPLACE FUNCTION py.parse_adzenne_calendar(html text) RETURNS jsonb AS $$
+import sys, json, re
+
+_LIBS = r'F:\secondhand-map\py313_libs'
+if _LIBS not in sys.path:
+    sys.path.insert(0, _LIBS)
+from bs4 import BeautifulSoup
+
+MONTHS = {
+    'январь': 1, 'февраль': 2, 'март': 3, 'апрель': 4,
+    'май': 5, 'июнь': 6, 'июль': 7, 'август': 8,
+    'сентябрь': 9, 'октябрь': 10, 'ноябрь': 11, 'декабрь': 12,
+}
+
+soup = BeautifulSoup(html or '', 'html.parser')
+month_node = soup.select_one('.simcal-current-month')
+year_node = soup.select_one('.simcal-current-year')
+
+if not month_node or not year_node:
+    return json.dumps({'error': 'не найден заголовок календаря'}, ensure_ascii=False)
+
+month_name = month_node.get_text(strip=True).strip().lower().replace('ё', 'е')
+month = MONTHS.get(month_name)
+try:
+    year = int(year_node.get_text(strip=True))
+except ValueError:
+    return json.dumps({'error': 'не найден год календаря'}, ensure_ascii=False)
+
+if not month:
+    return json.dumps({'error': 'неизвестный месяц: %s' % month_name}, ensure_ascii=False)
+
+days = {}
+for cell in soup.select('td.simcal-day'):
+    classes = cell.get('class', [])
+    if 'simcal-day-void' in classes:
+        continue
+    day = None
+    for name in classes:
+        if name.startswith('simcal-day-') and name[11:].isdigit():
+            day = int(name[11:])
+            break
+    if day is None:
+        continue
+
+    for title in cell.select('.simcal-event-title'):
+        text = ' '.join(title.get_text(' ', strip=True).split())
+        if not text:
+            continue
+        days.setdefault(day, [])
+        if text not in days[day]:
+            days[day].append(text)
+
+return json.dumps({
+    'month': month,
+    'year': year,
+    'days': [{'day': day, 'events': days[day]} for day in sorted(days)],
+}, ensure_ascii=False)
+$$ LANGUAGE plpython3u;
+
+-- Расписание МодаМакс: дни нового товара и люкса по магазинам
+CREATE OR REPLACE FUNCTION py.parse_modamax_events(html text) RETURNS jsonb AS $$
+import sys, json, re
+
+_LIBS = r'F:\secondhand-map\py313_libs'
+if _LIBS not in sys.path:
+    sys.path.insert(0, _LIBS)
+from bs4 import BeautifulSoup
+
+MONTHS = {
+    'января': 1, 'февраля': 2, 'марта': 3, 'апреля': 4,
+    'мая': 5, 'июня': 6, 'июля': 7, 'августа': 8,
+    'сентября': 9, 'октября': 10, 'ноября': 11, 'декабря': 12,
+}
+WEEKDAYS = {
+    'понедельник': 1, 'пн': 1,
+    'вторник': 2, 'вт': 2,
+    'среда': 3, 'среды': 3, 'ср': 3,
+    'четверг': 4, 'чт': 4,
+    'пятница': 5, 'пятницы': 5, 'пт': 5,
+    'суббота': 6, 'субботы': 6, 'сб': 6,
+    'воскресенье': 7, 'воскресенья': 7, 'вс': 7,
+}
+
+soup = BeautifulSoup(html or '', 'html.parser')
+shops = []
+
+for card in soup.select('div.ShopCard'):
+    title_node = card.select_one('.ShopCard__title')
+    if not title_node:
+        continue
+    address = ' '.join(title_node.get_text(' ', strip=True).split())
+    events = []
+
+    for tag in card.select('.ShopCard__tag'):
+        classes = tag.get('class', [])
+        text = ' '.join(tag.get_text(' ', strip=True).split())
+        if not text:
+            continue
+        if 'ShopCard__tag--new' in classes:
+            kind = 'new_goods'
+        elif 'ShopCard__tag--lux' in classes:
+            kind = 'lux'
+        else:
+            kind = 'other'
+
+        month = None
+        day = None
+        weekday = None
+
+        date_match = re.search(
+            r'(\d{1,2})\s+(январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр)',
+            text, re.IGNORECASE)
+        if date_match:
+            day = int(date_match.group(1))
+            month_key = date_match.group(2).lower()
+            for name, number in MONTHS.items():
+                if name.startswith(month_key):
+                    month = number
+                    break
+        else:
+            weekday_match = re.search(
+                r'(понедельник|вторник|сред[аы]|четверг|пятниц[аы]|суббот[аы]|воскресень[ея]|пн|вт|ср|чт|пт|сб|вс)\.?',
+                text, re.IGNORECASE)
+            if weekday_match:
+                weekday = WEEKDAYS.get(weekday_match.group(1).lower())
+
+        if (month and day) or weekday:
+            events.append({
+                'kind': kind,
+                'title': text,
+                'month': month,
+                'day': day,
+                'weekday': weekday,
+            })
+
+    if events:
+        shops.append({'address': address, 'events': events})
+
+return json.dumps({'shops': shops}, ensure_ascii=False)
+$$ LANGUAGE plpython3u;
+

@@ -42,6 +42,7 @@ from qgis.core import (
     QgsRasterLayer,
     QgsRendererCategory,
     QgsSymbolLayer,
+    QgsSvgMarkerSymbolLayer,
     QgsTextBufferSettings,
     QgsTextFormat,
     QgsUnitTypes,
@@ -55,6 +56,14 @@ ROOT = Path(__file__).resolve().parent.parent
 QGIS_DIR = ROOT / "qgis"
 PROJECT_PATH = QGIS_DIR / "secondhand_local.qgz"
 STYLE_PATH = QGIS_DIR / "secondhand_shops.qml"
+ICON_DIR = QGIS_DIR / "icons"
+
+# SVG-иконки сетей
+ICONS = {
+    "МодаМакс": ICON_DIR / "modamax.svg",
+    "ЭкономСити": ICON_DIR / "econom.svg",
+    "Адзенне": ICON_DIR / "adzenne.svg",
+}
 
 AUTH_NAME = "secondhand_map (локальный пилот)"
 LAYER_TITLE = "Магазины second-hand"
@@ -74,6 +83,15 @@ LABEL_EXPR = (
     "\"address\" "
     "|| CASE WHEN coalesce(\"discount\", '') <> '' "
     "THEN char(10) || \"discount\" ELSE '' END"
+)
+
+# Цвет подписи по выгодности предложения
+LABEL_COLOR_EXPR = (
+    "CASE "
+    "WHEN \"color\" = 'green' THEN '#1B5E20' "
+    "WHEN \"color\" = 'orange' THEN '#D84315' "
+    "WHEN \"color\" = 'red' THEN '#B71C1C' "
+    "ELSE '#37474F' END"
 )
 
 FIELD_ALIASES = {
@@ -223,49 +241,38 @@ def build_layer(params: dict, authcfg: str | None) -> QgsVectorLayer:
     return layer
 
 
-def make_symbol(shape: str) -> QgsMarkerSymbol:
-    """Создаёт маркер нужной формы с цветом из поля color."""
-    symbol = QgsMarkerSymbol.createSimple(
-        {
-            "name": shape,
-            "color": "#757575",
-            "outline_color": "#ffffff",
-            "outline_width": "0.5",
-            "size": "3.2",
-        }
-    )
-    symbol_layer = symbol.symbolLayer(0)
-    # Цвет заливки берётся из поля color через выражение,
-    # поэтому перекрашивание не требует пересборки проекта.
-    symbol_layer.setDataDefinedProperty(
-        QgsSymbolLayer.PropertyFillColor, QgsProperty.fromExpression(COLOR_EXPR)
-    )
-    return symbol
+def make_svg_symbol(path: Path, size: float = 4.8) -> QgsMarkerSymbol:
+    """Создаёт маркер из SVG-иконки сети."""
+    layer = QgsSvgMarkerSymbolLayer(str(path), size)
+    layer.setFixedAspectRatio(True)
+    return QgsMarkerSymbol([layer])
 
 
 def apply_style(layer: QgsVectorLayer) -> None:
-    """Настраивает категоризированный стиль по сетям."""
+    """Настраивает стиль: SVG-иконка своей сети для каждой точки."""
     categories = [
-        QgsRendererCategory("МодаМакс", make_symbol("triangle"), "МодаМакс"),
-        QgsRendererCategory("ЭкономСити", make_symbol("circle"), "ЭкономСити"),
-        QgsRendererCategory("Адзенне", make_symbol("square"), "Адзенне"),
+        QgsRendererCategory(name, make_svg_symbol(path), name)
+        for name, path in ICONS.items()
     ]
     renderer = QgsCategorizedSymbolRenderer("shop_name", categories)
     layer.setRenderer(renderer)
-    log("стиль применён (треугольник — МодаМакс, круг — ЭкономСити, квадрат — Адзенне)")
+    log("стиль применён: SVG-иконки сетей (МодаМакс, ЭкономСити, Адзенне)")
 
 
 def apply_labels(layer: QgsVectorLayer) -> None:
-    """Включает подписи «адрес + акция» с белой обводкой."""
+    """Включает подписи «адрес + акция» с цветом по выгодности.
+
+    Подписи показываются только при масштабе крупнее 1:100000.
+    """
     text_format = QgsTextFormat()
-    text_format.setFont(QFont("Segoe UI", 8))
-    text_format.setSize(8)
+    text_format.setFont(QFont("Segoe UI", 9, QFont.Bold))
+    text_format.setSize(9)
     text_format.setSizeUnit(QgsUnitTypes.RenderPoints)
-    text_format.setColor(QColor("#212121"))
+    text_format.setColor(QColor("#37474F"))
 
     buffer = QgsTextBufferSettings()
     buffer.setEnabled(True)
-    buffer.setSize(1.2)
+    buffer.setSize(1.4)
     buffer.setColor(QColor("#ffffff"))
     text_format.setBuffer(buffer)
 
@@ -282,9 +289,20 @@ def apply_labels(layer: QgsVectorLayer) -> None:
     except Exception:  # noqa: BLE001 — свойство зависит от версии QGIS
         pass
 
+    # Подпись подкрашивается по выгодности предложения
+    settings.dataDefinedProperties().setProperty(
+        QgsPalLayerSettings.Color,
+        QgsProperty.fromExpression(LABEL_COLOR_EXPR),
+    )
+
+    # Показывать только крупнее 1:100000 (при приближении)
+    settings.scaleVisibility = True
+    settings.minimumScale = 100000.0
+    settings.maximumScale = 0.0
+
     layer.setLabeling(QgsVectorLayerSimpleLabeling(settings))
     layer.setLabelsEnabled(True)
-    log("подписи включены")
+    log("подписи включены: цвет по выгодности, масштаб крупнее 1:100000")
 
 
 def apply_aliases_and_tips(layer: QgsVectorLayer) -> None:

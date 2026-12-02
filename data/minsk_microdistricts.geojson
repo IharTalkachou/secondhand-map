@@ -1,0 +1,674 @@
+{
+ "type": "FeatureCollection",
+ "name": "minsk_microdistricts",
+ "attribution": "OpenStreetMap contributors, ODbL",
+ "note": "Центры микрорайонов из OSM (place=suburb/quarter/neighbourhood). Точки, не полигоны.",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.6827898,
+     53.8832466
+    ]
+   },
+   "properties": {
+    "name": "Ангарская",
+    "name_be": "Ангарская",
+    "osm_type": "node",
+    "osm_id": 853016461,
+    "lat": 53.8832466,
+    "lon": 27.6827898
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.481462,
+     53.8466263
+    ]
+   },
+   "properties": {
+    "name": "Брилевичи",
+    "name_be": "Брылевічы",
+    "osm_type": "node",
+    "osm_id": 281118735,
+    "lat": 53.8466263,
+    "lon": 27.481462
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.4996578,
+     53.9313947
+    ]
+   },
+   "properties": {
+    "name": "Веснянка",
+    "name_be": "Вяснянка",
+    "osm_type": "node",
+    "osm_id": 3719030376,
+    "lat": 53.9313947,
+    "lon": 27.4996578
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.6475892,
+     53.93902
+    ]
+   },
+   "properties": {
+    "name": "Восток",
+    "name_be": "Усход",
+    "osm_type": "node",
+    "osm_id": 2679581748,
+    "lat": 53.93902,
+    "lon": 27.6475892
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.5177754,
+     53.8867025
+    ]
+   },
+   "properties": {
+    "name": "Грушевка",
+    "name_be": "Грушаўка",
+    "osm_type": "node",
+    "osm_id": 853016456,
+    "lat": 53.8867025,
+    "lon": 27.5177754
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.450694,
+     53.9199444
+    ]
+   },
+   "properties": {
+    "name": "Домбровка",
+    "name_be": "Дамброўка",
+    "osm_type": "node",
+    "osm_id": 853016458,
+    "lat": 53.9199444,
+    "lon": 27.450694
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.6476036,
+     53.8949173
+    ]
+   },
+   "properties": {
+    "name": "Дражня",
+    "name_be": "Дражня",
+    "osm_type": "node",
+    "osm_id": 853016459,
+    "lat": 53.8949173,
+    "lon": 27.6476036
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.4818081,
+     53.855203
+    ]
+   },
+   "properties": {
+    "name": "Дружба",
+    "name_be": "Дружба",
+    "osm_type": "relation",
+    "osm_id": 19147545,
+    "lat": 53.855203,
+    "lon": 27.4818081
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.4503131,
+     53.899276
+    ]
+   },
+   "properties": {
+    "name": "Запад",
+    "name_be": "Захад",
+    "osm_type": "node",
+    "osm_id": 853016463,
+    "lat": 53.899276,
+    "lon": 27.4503131
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.6226134,
+     53.954206
+    ]
+   },
+   "properties": {
+    "name": "Зелёный Луг",
+    "name_be": "Зялёны Луг",
+    "osm_type": "node",
+    "osm_id": 853016468,
+    "lat": 53.954206,
+    "lon": 27.6226134
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.4267395,
+     53.921862
+    ]
+   },
+   "properties": {
+    "name": "Каменная Горка",
+    "name_be": "Каменная Горка",
+    "osm_type": "node",
+    "osm_id": 853016452,
+    "lat": 53.921862,
+    "lon": 27.4267395
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.4238406,
+     53.9019622
+    ]
+   },
+   "properties": {
+    "name": "Красный Бор",
+    "name_be": "Красны Бор",
+    "osm_type": "node",
+    "osm_id": 853023134,
+    "lat": 53.9019622,
+    "lon": 27.4238406
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.444141,
+     53.9114384
+    ]
+   },
+   "properties": {
+    "name": "Кунцевщина",
+    "name_be": "Кунцаўшчына",
+    "osm_type": "node",
+    "osm_id": 1632803112,
+    "lat": 53.9114384,
+    "lon": 27.444141
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.5195396,
+     53.851521
+    ]
+   },
+   "properties": {
+    "name": "Курасовщина",
+    "name_be": "Курасоўшчына",
+    "osm_type": "node",
+    "osm_id": 4231461228,
+    "lat": 53.851521,
+    "lon": 27.5195396
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.5725337,
+     53.8411716
+    ]
+   },
+   "properties": {
+    "name": "Лошица",
+    "name_be": "Лошыца",
+    "osm_type": "node",
+    "osm_id": 853023124,
+    "lat": 53.8411716,
+    "lon": 27.5725337
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.4536192,
+     53.8546531
+    ]
+   },
+   "properties": {
+    "name": "Малиновка",
+    "name_be": "Малінаўка",
+    "osm_type": "node",
+    "osm_id": 853038690,
+    "lat": 53.8546531,
+    "lon": 27.4536192
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.4777979,
+     53.9264948
+    ]
+   },
+   "properties": {
+    "name": "Масюковщина",
+    "name_be": "Масюкоўшчына",
+    "osm_type": "node",
+    "osm_id": 243010354,
+    "lat": 53.9264948,
+    "lon": 27.4777979
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.4688752,
+     53.8955415
+    ]
+   },
+   "properties": {
+    "name": "Медвежино",
+    "name_be": "Мядзвежына",
+    "osm_type": "node",
+    "osm_id": 853038693,
+    "lat": 53.8955415,
+    "lon": 27.4688752
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.4757392,
+     53.8762038
+    ]
+   },
+   "properties": {
+    "name": "Михалово",
+    "name_be": "Міхалова",
+    "osm_type": "node",
+    "osm_id": 853038697,
+    "lat": 53.8762038,
+    "lon": 27.4757392
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.5383553,
+     53.9568936
+    ]
+   },
+   "properties": {
+    "name": "Новинки",
+    "name_be": "Навінкі",
+    "osm_type": "node",
+    "osm_id": 243015509,
+    "lat": 53.9568936,
+    "lon": 27.5383553
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.7234667,
+     53.9358613
+    ]
+   },
+   "properties": {
+    "name": "Озерище",
+    "name_be": "Азярышча",
+    "osm_type": "relation",
+    "osm_id": 19271546,
+    "lat": 53.9358613,
+    "lon": 27.7234667
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.4945421,
+     53.8666
+    ]
+   },
+   "properties": {
+    "name": "Петровщина",
+    "name_be": "Пятроўшчына",
+    "osm_type": "node",
+    "osm_id": 853038707,
+    "lat": 53.8666,
+    "lon": 27.4945421
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.4865457,
+     53.915597
+    ]
+   },
+   "properties": {
+    "name": "Раковское шоссе",
+    "name_be": "Ракаўская шаша",
+    "osm_type": "node",
+    "osm_id": 7914268835,
+    "lat": 53.915597,
+    "lon": 27.4865457
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.461032,
+     53.9388861
+    ]
+   },
+   "properties": {
+    "name": "Ржавец",
+    "name_be": "Ржавец",
+    "osm_type": "node",
+    "osm_id": 853041365,
+    "lat": 53.9388861,
+    "lon": 27.461032
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.5311411,
+     53.9667636
+    ]
+   },
+   "properties": {
+    "name": "Северный",
+    "name_be": "Паўночны",
+    "osm_type": "way",
+    "osm_id": 528181720,
+    "lat": 53.9667636,
+    "lon": 27.5311411
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.5826464,
+     53.9403665
+    ]
+   },
+   "properties": {
+    "name": "Сельхозпосёлок",
+    "name_be": "Сельгаспасёлак",
+    "osm_type": "node",
+    "osm_id": 5017943626,
+    "lat": 53.9403665,
+    "lon": 27.5826464
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.6047417,
+     53.8628021
+    ]
+   },
+   "properties": {
+    "name": "Серебрянка",
+    "name_be": "Серабранка",
+    "osm_type": "node",
+    "osm_id": 853043722,
+    "lat": 53.8628021,
+    "lon": 27.6047417
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.6255778,
+     53.9049527
+    ]
+   },
+   "properties": {
+    "name": "Слепянка",
+    "name_be": "Сляпянка",
+    "osm_type": "node",
+    "osm_id": 5018515333,
+    "lat": 53.9049527,
+    "lon": 27.6255778
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.7679574,
+     53.826642
+    ]
+   },
+   "properties": {
+    "name": "Сосны",
+    "name_be": "Сосны",
+    "osm_type": "relation",
+    "osm_id": 6914094,
+    "lat": 53.826642,
+    "lon": 27.7679574
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.6734517,
+     53.9134432
+    ]
+   },
+   "properties": {
+    "name": "Степянка",
+    "name_be": "Сцяпянка",
+    "osm_type": "node",
+    "osm_id": 853048399,
+    "lat": 53.9134432,
+    "lon": 27.6734517
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.4432907,
+     53.8756192
+    ]
+   },
+   "properties": {
+    "name": "Сухарево",
+    "name_be": "Сухарава",
+    "osm_type": "node",
+    "osm_id": 243010388,
+    "lat": 53.8756192,
+    "lon": 27.4432907
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.6842949,
+     53.9442584
+    ]
+   },
+   "properties": {
+    "name": "Уручье",
+    "name_be": "Уручча",
+    "osm_type": "node",
+    "osm_id": 853048401,
+    "lat": 53.9442584,
+    "lon": 27.6842949
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.6992806,
+     53.8422714
+    ]
+   },
+   "properties": {
+    "name": "Шабаны",
+    "name_be": "Шабаны",
+    "osm_type": "node",
+    "osm_id": 3032693049,
+    "lat": 53.8422714,
+    "lon": 27.6992806
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.4942535,
+     53.9029219
+    ]
+   },
+   "properties": {
+    "name": "Харьковская",
+    "name_be": "Харкаўская",
+    "osm_type": "node",
+    "osm_id": 13239215073,
+    "lat": 53.9029219,
+    "lon": 27.4942535
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.6296623,
+     53.8393096
+    ]
+   },
+   "properties": {
+    "name": "Чижовка",
+    "name_be": "Чыжоўка",
+    "osm_type": "node",
+    "osm_id": 853048396,
+    "lat": 53.8393096,
+    "lon": 27.6296623
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.4696576,
+     53.8657092
+    ]
+   },
+   "properties": {
+    "name": "Юго-Запад",
+    "name_be": "Паўднёвы Захад",
+    "osm_type": "node",
+    "osm_id": 662089510,
+    "lat": 53.8657092,
+    "lon": 27.4696576
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.541534,
+     53.8642062
+    ]
+   },
+   "properties": {
+    "name": "Минск-Мир",
+    "name_be": "Мінск-Свет",
+    "osm_type": "relation",
+    "osm_id": 20426320,
+    "lat": 53.8642062,
+    "lon": 27.541534
+   }
+  }
+ ]
+}

@@ -27,6 +27,14 @@ INSERT INTO catalog.shop_sources (code, name, base_url, min_rows) VALUES
     ('adzenne', 'Адзенне',    'https://second-hand.by/kramy',   10)
 ON CONFLICT (code) DO NOTHING;
 
+-- Страница с расписанием событий (дни нового товара, люкса и т.п.)
+ALTER TABLE catalog.shop_sources
+    ADD COLUMN IF NOT EXISTS events_url text;
+
+UPDATE catalog.shop_sources
+SET events_url = 'https://modamax.by/shops/minsk'
+WHERE code = 'modamax' AND events_url IS NULL;
+
 -- Журнал прогонов
 CREATE TABLE IF NOT EXISTS ingest.parse_runs (
     id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -156,6 +164,49 @@ CREATE TABLE IF NOT EXISTS catalog.geocode_queue (
 
 CREATE INDEX IF NOT EXISTS geocode_queue_status_idx
     ON catalog.geocode_queue (status, created_at);
+
+-- Предложения и события по датам (сегодня, завтра и далее)
+CREATE TABLE IF NOT EXISTS catalog.shop_offers (
+    id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    shop_id          bigint NOT NULL REFERENCES public.shops(id) ON DELETE CASCADE,
+    offer_date       date NOT NULL,
+    kind             text NOT NULL DEFAULT 'other',
+    title            text NOT NULL,
+    discount         text,
+    color            text,
+    discount_value   numeric(10, 2),
+    discount_percent numeric(5, 2),
+    source_url       text,
+    run_id           bigint REFERENCES ingest.parse_runs(id) ON DELETE SET NULL,
+    fetched_at       timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (shop_id, offer_date, kind, title)
+);
+
+CREATE INDEX IF NOT EXISTS shop_offers_date_idx
+    ON catalog.shop_offers (offer_date, shop_id);
+CREATE INDEX IF NOT EXISTS shop_offers_shop_idx
+    ON catalog.shop_offers (shop_id, offer_date);
+
+-- Промежуточная витрина предложений по дням
+CREATE TABLE IF NOT EXISTS ingest.staged_offers_daily (
+    id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    run_id           bigint NOT NULL REFERENCES ingest.parse_runs(id) ON DELETE CASCADE,
+    source_id        integer NOT NULL REFERENCES catalog.shop_sources(id),
+    address_norm     text NOT NULL,
+    offer_date       date NOT NULL,
+    kind             text NOT NULL,
+    title            text NOT NULL,
+    discount         text,
+    color            text,
+    discount_value   numeric(10, 2),
+    discount_percent numeric(5, 2),
+    source_url       text,
+    created_at       timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS staged_offers_daily_uidx
+    ON ingest.staged_offers_daily
+       (run_id, source_id, address_norm, offer_date, kind, title);
 
 -- Расширение рабочей таблицы
 ALTER TABLE public.shops

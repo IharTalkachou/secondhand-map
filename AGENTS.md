@@ -31,8 +31,14 @@
 - Геокодинг **ручной**: новые точки без координат попадают в
   `catalog.geocode_queue`; экспорт/импорт CSV —
   `scripts/geocode_export.py` и `scripts/geocode_import.py`.
-- QGIS-проект пересобран: 56 объектов, фильтр `is_active AND geom IS NOT NULL`,
-  три сети (треугольник / круг / квадрат), алиасы новых полей.
+- Предложения по датам: `catalog.shop_offers` (268 записей на 02.12.2026).
+  Адзенне отдаёт календарь на месяц, МодаМакс — цену на сегодня и события
+  «Новый товар»/«Люкс», ЭкономСити — только сегодня.
+- Аналитика: `catalog.nearest_shops` (радиус 1000 м, иначе 5 ближайших),
+  `catalog.microdistrict_scores`; 37 центров микрорайонов из OSM в
+  `catalog.microdistricts`.
+- QGIS-проект пересобран: 56 объектов, SVG-иконки сетей, подписи окрашены
+  по выгодности и видны при масштабе крупнее 1:100000.
 - PostgreSQL 18.3 + PostGIS 3.7.0. PL/Python собран под Python 3.13
   (`C:\Program Files\Python313`), `beautifulsoup4` лежит в `py313_libs/`
   (в git не попадает).
@@ -85,20 +91,24 @@ cron на облачной VM (каждые 6 ч; локально — вруч�
 | Путь | Назначение |
 |---|---|
 | `sql/001_schema.sql` | Схемы, реестр источников, журналы, снапшоты, очередь геокодинга, новые поля `shops` |
-| `sql/002_py.sql` | PL/Python: `py.fetch`, `py.parse_modamax`, `py.parse_econom`, `py.parse_adzenne_listing`, `py.parse_adzenne_shop`, `py.color_for`, `py.classify_discount`, `py.normalize_address`, `py.city_of` |
+| `sql/002_py.sql` | PL/Python: `py.fetch`, `py.parse_modamax`, `py.parse_econom`, `py.parse_adzenne_listing`, `py.parse_adzenne_shop`, `py.parse_adzenne_calendar`, `py.parse_modamax_events`, `py.color_for`, `py.classify_discount`, `py.event_kind`, `py.normalize_address`, `py.city_of` |
 | `sql/003_backfill.sql` | Заполнение новых полей, уникальность, выравнивание identity, ручные координаты |
-| `sql/004_ingest.sql` | `ingest.stage_offer`, `log_change`, `collect_source`, `apply_source`, `run_all`, `health`, `fingerprint`, `cleanup` |
+| `sql/004_ingest.sql` | `ingest.stage_offer`, `stage_daily_offer`, `log_change`, `collect_source`, `apply_source`, `run_all`, `health`, `fingerprint`, `cleanup` |
 | `sql/005_views.sql` | `v_shops_active`, `v_shops_all`, `v_last_runs`, `v_geocode_queue`, `v_parse_events` |
+| `sql/006_offers.sql` | `v_shop_offers`, `v_offers_7d`, `catalog.offers_on(date)`, `v_offer_dates` |
+| `sql/007_analytics.sql` | `catalog.microdistricts`, `nearest_shops`, `nearest_microdistrict`, `microdistrict_scores`, `v_microdistrict_scores` |
+| `data/minsk_microdistricts.geojson` | 37 центров микрорайонов Минска из OSM (ODbL) |
 | `scripts/apply_sql.ps1` | Применение миграций по порядку |
 | `scripts/install_plpython_deps.ps1` | Установка `beautifulsoup4` для Python 3.13 и права для NetworkService |
 | `scripts/run_ingest.ps1` | Запуск сбора с текстовым логом в `logs/` |
 | `scripts/geocode_export.py` | Экспорт очереди геокодинга в CSV (`;`, UTF-8 BOM) |
 | `scripts/geocode_import.py` | Импорт координат из CSV, проверка диапазона, история |
+| `scripts/import_microdistricts.py` | Импорт центров микрорайонов в `catalog.microdistricts` |
 | `db.py` | Подключение к PostgreSQL через `DATABASE_URL` |
 | `migrate_sqlite_to_pg.py` | Одноразовый перенос из `shops.db` |
 | `POSTGRES.md` | Шпаргалка по PostgreSQL/PostGIS |
 | `README.md` | Краткое описание, установка, запуск |
-| `qgis/` | `secondhand_local.qgz`, стиль, превью, `build_project.py` |
+| `qgis/` | `secondhand_local.qgz`, стиль, иконки `icons/*.svg`, превью, `build_project.py` |
 | `py313_libs/` | Зависимости PL/Python (gitignored) |
 | `logs/` | Текстовые логи запусков (gitignored) |
 | `backups/` | Дампы (gitignored) |
@@ -131,6 +141,9 @@ cron на облачной VM (каждые 6 ч; локально — вруч�
 - `ingest.parse_runs`, `parse_run_sources`, `parse_events` — журнал прогонов;
 - `ingest.raw_pages` — снапшоты HTML (ретеншен 30 дней);
 - `ingest.staged_offers` — разобранные предложения прогона;
+- `ingest.staged_offers_daily` — предложения и события по датам;
+- `catalog.shop_offers` — предложения/события по датам (сегодня и далее);
+- `catalog.microdistricts` — центры микрорайонов Минска (37 точек OSM);
 - `catalog.shop_changes` — история изменений;
 - `catalog.geocode_queue` — точки на ручной геокодинг;
 - `catalog.geocode_overrides` — ручные координаты (бывшие `CORRECTIONS`).
@@ -142,11 +155,11 @@ cron на облачной VM (каждые 6 ч; локально — вруч�
 ```
 py.fetch (urllib, 3 сети) → raw_pages
         ↓
-py.parse_* (BeautifulSoup) → staged_offers (+ причины отбраковки)
+py.parse_* (BeautifulSoup) → staged_offers + staged_offers_daily
         ↓
-ingest.apply_source → public.shops + shop_changes + geocode_queue
+ingest.apply_source → public.shops + shop_offers + shop_changes + geocode_queue
         ↓
-v_shops_active → QGIS → CoGIS Server → CoGIS Portal / Mobile
+v_shops_active / v_shop_offers → QGIS → CoGIS Server → CoGIS Portal / Mobile
 ```
 
 ## Правила работы
@@ -188,6 +201,14 @@ powershell -NoProfile -File scripts\run_ingest.ps1
 & 'F:\PostgreSQL\18\bin\psql.exe' $url -c "SELECT * FROM ingest.health(); SELECT * FROM public.v_last_runs;"
 & 'F:\PostgreSQL\18\bin\psql.exe' $url -c "SELECT * FROM ingest.parse_events ORDER BY ts DESC LIMIT 20;"
 
+# предложения по датам и аналитика
+& 'F:\PostgreSQL\18\bin\psql.exe' $url -c "SELECT * FROM public.v_offer_dates; SELECT * FROM catalog.offers_on(current_date + 1);"
+& 'F:\PostgreSQL\18\bin\psql.exe' $url -c "SELECT * FROM catalog.nearest_shops(27.560, 53.900, 1000, 5);"
+& 'F:\PostgreSQL\18\bin\psql.exe' $url -c "SELECT * FROM catalog.microdistrict_scores() LIMIT 10;"
+
+# импорт центров микрорайонов (после правки data/minsk_microdistricts.geojson)
+.\venv\Scripts\python.exe scripts\import_microdistricts.py
+
 # ручной геокодинг
 .\venv\Scripts\python.exe scripts\geocode_export.py
 .\venv\Scripts\python.exe scripts\geocode_import.py --file exports\geocode_queue.csv --dry-run
@@ -224,6 +245,24 @@ powershell -NoProfile -File scripts\run_ingest.ps1
     в `shops.discount` они вырезаны, чтобы не ломать отображение.
 12. `updated_at` меняется каждый прогон, `changed_at` — только при изменении
     содержимого. Не путать.
+13. Микрорайоны хранятся **центрами** из OSM, а не полигонами: официальных
+    границ микрорайонов в открытых данных нет. Принадлежность магазина —
+    по ближайшему центру, поэтому магазины в центре города могут попадать
+    в соседний микрорайон. Для продакшна нужны полигоны (Мингорисполком,
+    НКА или лицензированные данные).
+14. Оценка микрорайона = 70% качество предложений + 30% количество магазинов
+    (до 4). Формула условная, её стоит согласовать с пользователем.
+15. Горизонт предложений разный: Адзенне — месяц, МодаМакс — сегодня + события
+    «Новый товар»/«Люкс», ЭкономСити — только сегодня. Для МодаМакс будущих
+    цен нет, только события; у ЭкономСити нет будущих данных.
+16. Найдены, но не подключены: **Мегахенд** (5 точек в Минске, на страницах
+    магазинов есть inline-календарь с ценами на 3-недельный цикл — самый
+    перспективный кандидат), **Happy Hand** (3 точки на сайте: Пулихова 21,
+    Логойский тракт 15/1, Могилевская 5; дни завоза, скидки до 60%, без
+    дневных цен), **Э-Класс** (Восточная 125) и **the ШМОТКИ**
+    (Червякова 62) — только точки.
+17. Календарь Мегахенд встроен в HTML как inline JSON (`data` с `date` и
+    `skidka`), парсер ещё не написан.
 
 ## План развития
 
@@ -246,7 +285,8 @@ upsert по `(source_id, address_norm)`, страница документаци
 ### Этап D. Надёжный сбор — в основном сделан
 
 Сделано: деактивация вместо удаления, изоляция сетей, журнал прогонов,
-снапшоты HTML, advisory lock, ручной геокодинг, ретеншен.
+снапшоты HTML, advisory lock, ручной геокодинг, ретеншен, предложения по
+датам (Адзенне — месяц, МодаМакс — события, ЭкономСити — сегодня).
 Осталось: настроить cron при переносе на VM.
 
 ### Этап E. Перенос на VM и cron
@@ -260,6 +300,24 @@ PostgreSQL + PostGIS на VM рядом с CoGIS, роли `parser` (запис�
 Проверка 56 точек, стилей и карточек; сценарии отказа сети; тесты и CI;
 обновление README/POSTGRES/AGENTS; runbook.
 
+### Этап G. Контент и аналитика — начат
+
+Сделано:
+- предложения по датам (`catalog.shop_offers`, `v_offers_7d`,
+  `catalog.offers_on`);
+- SVG-иконки сетей, цветные подписи, видимость подписей с 1:100000;
+- `catalog.nearest_shops` (1000 м / 5 ближайших);
+- 37 центров микрорайонов OSM и `catalog.microdistrict_scores`.
+
+Дальше:
+1. Подключить **Мегахенд** (5 точек): inline-календарь с ценами на 3 недели.
+2. Подключить **Happy Hand** (3 точки): адреса и дни завоза, без дневных цен.
+3. Добавить точки Э-Класс и the ШМОТКИ (только адреса).
+4. Заменить центры микрорайонов на официальные полигоны, уточнить формулу
+   оценки и принадлежность магазинов.
+5. Сделать в CoGIS Portal селектор даты (сегодня / завтра / 7 дней),
+   кнопку «рядом со мной» и карточку микрорайона.
+
 ## В начале новой сессии
 
 1. Прочитать этот файл.
@@ -268,4 +326,5 @@ PostgreSQL + PostGIS на VM рядом с CoGIS, роли `parser` (запис�
    `SELECT * FROM ingest.health();`
    `SELECT src.code, count(*) FROM shops s JOIN catalog.shop_sources src ON src.id=s.source_id GROUP BY 1;`
    `SELECT count(*), count(geom) FROM shops WHERE is_active;`
+   `SELECT count(*) FROM catalog.shop_offers; SELECT count(*) FROM catalog.microdistricts;`
 4. Уточнить задачу и не менять поведение, о котором не просили.

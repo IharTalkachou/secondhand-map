@@ -138,12 +138,63 @@ SELECT * FROM ingest.parse_events ORDER BY ts DESC LIMIT 20;
 Импорт проверяет диапазон координат (Беларусь), пишет историю в
 `catalog.shop_changes` и снимает точку с `needs_geocode`.
 
+## Предложения по дням
+
+Каждая сеть отдаёт свой горизонт данных:
+
+- **Адзенне** — календарь на месяц: проценты, цены, `NEW!`, день сеньора;
+- **МодаМакс** — цена на сегодня и дни «Новый товар» / «Люкс» на неделю;
+- **ЭкономСити** — только сегодняшнее предложение.
+
+Всё хранится в `catalog.shop_offers` (`shop_id`, `offer_date`, `kind`, `title`,
+`discount`, `color`). Запросы для приложения:
+
+```sql
+SELECT * FROM public.v_offer_dates;                 -- даты на 7 дней
+SELECT * FROM catalog.offers_on(current_date + 1);  -- предложения на завтра
+SELECT * FROM public.v_offers_7d;                   -- всё на неделю
+```
+
+`kind`: `percent`, `price`, `price_per_kg`, `new_goods`, `lux`, `senior`,
+`weekend`, `other`.
+
+## Аналитика
+
+Ближайшие магазины к точке:
+
+```sql
+SELECT * FROM catalog.nearest_shops(27.560, 53.900, 1000, 5);
+-- lon, lat, радиус (м), сколько вернуть, если в радиусе пусто
+```
+
+Возвращает все магазины в радиусе 1000 м; если их нет — 5 ближайших
+с предложениями. Для будущей даты добавьте аргумент:
+`catalog.nearest_shops(27.560, 53.900, 1000, 5, current_date + 1)`.
+
+Микрорайоны:
+
+- `data/minsk_microdistricts.geojson` — 37 центров из OpenStreetMap;
+- `scripts/import_microdistricts.py` — импорт в `catalog.microdistricts`;
+- `catalog.nearest_microdistrict(lon, lat)` — ближайший микрорайон;
+- `catalog.microdistrict_scores(date)` — магазины, green/orange/red/gray,
+  оценка (70% качество + 30% количество), лучший процент, список сетей.
+
+Официальных полигонов микрорайонов в открытых данных нет, поэтому
+принадлежность определяется по ближайшему центру. Для продакшна лучше
+заменить на официальные полигоны (Мингорисполком / НКА / лицензия 2ГИС).
+
+## Стили QGIS
+
+- SVG-иконки сетей: `qgis/icons/modamax.svg`, `econom.svg`, `adzenne.svg`;
+- подпись окрашивается по полю `color` (green / orange / red / gray),
+  жирная, с белой обводкой;
+- подписи видны только при масштабе крупнее 1:100000.
+
 ## Работа в QGIS
 
 Локальный проект уже собран: `qgis/secondhand_local.qgz` (слой `public.shops`
-с фильтром `is_active AND geom IS NOT NULL`, стиль, подписи, алиасы,
-attribution). Три сети: МодаМакс — треугольник, ЭкономСити — круг,
-Адзенне — квадрат. Подробности и пересборка — в `qgis/README.md`:
+с фильтром `is_active AND geom IS NOT NULL`, SVG-иконки сетей, цветные
+подписи, алиасы, attribution). Подробности и пересборка — в `qgis/README.md`:
 
 ```powershell
 & 'C:\Program Files\QGIS 3.42.3\bin\python-qgis.bat' qgis\build_project.py

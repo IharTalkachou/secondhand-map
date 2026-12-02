@@ -45,6 +45,43 @@ BEGIN
     RETURN v_id;
 END $$ LANGUAGE plpgsql;
 
+-- Разбор одного предложения по конкретной дате (календари, события)
+CREATE OR REPLACE FUNCTION ingest.stage_daily_offer(
+    p_run_id bigint,
+    p_source_id integer,
+    p_address_norm text,
+    p_offer_date date,
+    p_kind text,
+    p_title text,
+    p_source_url text
+) RETURNS bigint AS $$
+DECLARE
+    v_title text := btrim(coalesce(p_title, ''));
+    v_kind  text := coalesce(nullif(btrim(coalesce(p_kind, '')), ''), py.event_kind(p_title));
+    v_class jsonb := py.classify_discount(v_title);
+    v_id    bigint;
+BEGIN
+    IF p_offer_date IS NULL OR v_title = '' OR coalesce(p_address_norm, '') = '' THEN
+        RETURN NULL;
+    END IF;
+
+    INSERT INTO ingest.staged_offers_daily (
+        run_id, source_id, address_norm, offer_date, kind, title,
+        discount, color, discount_value, discount_percent, source_url
+    ) VALUES (
+        p_run_id, p_source_id, p_address_norm, p_offer_date, v_kind, v_title,
+        v_title, py.color_for(v_title),
+        NULLIF(v_class->>'value', '')::numeric,
+        NULLIF(v_class->>'percent', '')::numeric,
+        p_source_url
+    )
+    ON CONFLICT (run_id, source_id, address_norm, offer_date, kind, title)
+    DO NOTHING
+    RETURNING id INTO v_id;
+
+    RETURN v_id;
+END $$ LANGUAGE plpgsql;
+
 -- Запись изменения карточки
 CREATE OR REPLACE FUNCTION ingest.log_change(
     p_shop_id bigint,
@@ -75,10 +112,20 @@ DECLARE
     v_shop     jsonb;
     v_offer    jsonb;
     v_page     jsonb;
+    v_events   jsonb;
+    v_event    jsonb;
+    v_cal      jsonb;
+    v_day      jsonb;
+    v_title    text;
+    v_date     date;
+    v_month    int;
+    v_daynum   int;
+    v_weekday  int;
     v_fetched  int := 0;
     v_parsed_n int := 0;
     v_skipped  int := 0;
     v_errors   int := 0;
+    v_daily_n  int := 0;
 BEGIN
     SELECT * INTO v_src FROM catalog.shop_sources WHERE code = p_source_code;
     IF NOT FOUND THEN
@@ -134,6 +181,59 @@ BEGIN
                            coalesce(v_item->>'reason', 'без причины')));
         END LOOP;
 
+        -- будущие события МодаМакс: дни нового товара и люкса
+        IF v_src.code = 'modamax' AND v_src.events_url IS NOT NULL THEN
+            v_page := py.fetch(v_src.events_url, '{}'::jsonb, 30);
+            v_fetched := v_fetched + 1;
+
+            IF v_page->>'error' IS NULL
+               AND coalesce((v_page->>'status')::int, 0) = 200
+               AND length(coalesce(v_page->>'body', '')) > 1000 THEN
+                INSERT INTO ingest.raw_pages (run_id, source_id, url, http_status, content_hash, body)
+                VALUES (p_run_id, v_src.id, v_src.events_url, (v_page->>'status')::int,
+                        md5(v_page->>'body'), v_page->>'body');
+
+                v_events := py.parse_modamax_events(v_page->>'body');
+                IF v_events->>'error' IS NULL THEN
+                    FOR v_shop IN SELECT * FROM jsonb_array_elements(coalesce(v_events->'shops', '[]'::jsonb)) LOOP
+                        FOR v_event IN SELECT * FROM jsonb_array_elements(coalesce(v_shop->'events', '[]'::jsonb)) LOOP
+                            v_month := NULLIF(v_event->>'month', '')::int;
+                            v_daynum := NULLIF(v_event->>'day', '')::int;
+                            v_weekday := NULLIF(v_event->>'weekday', '')::int;
+
+                            IF v_month IS NOT NULL AND v_daynum IS NOT NULL THEN
+                                v_date := make_date(
+                                    extract(year from current_date)::int, v_month, v_daynum);
+                                IF v_date < current_date THEN
+                                    v_date := (v_date + interval '1 year')::date;
+                                END IF;
+                            ELSIF v_weekday IS NOT NULL THEN
+                                v_date := current_date
+                                    + ((v_weekday - extract(isodow from current_date)::int + 7) % 7);
+                            ELSE
+                                CONTINUE;
+                            END IF;
+
+                            PERFORM ingest.stage_daily_offer(
+                                p_run_id, v_src.id,
+                                py.normalize_address(v_shop->>'address'),
+                                v_date, v_event->>'kind', v_event->>'title',
+                                v_src.events_url);
+                            v_daily_n := v_daily_n + 1;
+                        END LOOP;
+                    END LOOP;
+                ELSE
+                    INSERT INTO ingest.parse_events (run_id, level, source_code, url, message)
+                    VALUES (p_run_id, 'warn', v_src.code, v_src.events_url,
+                            v_events->>'error');
+                END IF;
+            ELSE
+                INSERT INTO ingest.parse_events (run_id, level, source_code, url, message)
+                VALUES (p_run_id, 'warn', v_src.code, v_src.events_url,
+                        coalesce(v_page->>'error', 'не удалось получить расписание'));
+            END IF;
+        END IF;
+
     ELSIF v_src.code = 'adzenne' THEN
         v_links := py.parse_adzenne_listing(v_body);
 
@@ -172,6 +272,36 @@ BEGIN
                 CONTINUE;
             END IF;
 
+            -- календарь на месяц: будущие дни и события
+            v_cal := py.parse_adzenne_calendar(v_page->>'body');
+            IF v_cal->>'error' IS NULL THEN
+                FOR v_day IN SELECT * FROM jsonb_array_elements(coalesce(v_cal->'days', '[]'::jsonb)) LOOP
+                    v_date := make_date(
+                        (v_cal->>'year')::int,
+                        (v_cal->>'month')::int,
+                        (v_day->>'day')::int);
+                    IF v_date < current_date THEN
+                        CONTINUE;
+                    END IF;
+
+                    FOR v_title IN
+                        SELECT value FROM jsonb_array_elements_text(
+                            coalesce(v_day->'events', '[]'::jsonb)) AS x(value)
+                    LOOP
+                        PERFORM ingest.stage_daily_offer(
+                            p_run_id, v_src.id,
+                            py.normalize_address(v_item->>'address'),
+                            v_date, py.event_kind(v_title), v_title,
+                            v_item->>'url');
+                        v_daily_n := v_daily_n + 1;
+                    END LOOP;
+                END LOOP;
+            ELSE
+                v_errors := v_errors + 1;
+                INSERT INTO ingest.parse_events (run_id, level, source_code, url, message)
+                VALUES (p_run_id, 'warn', v_src.code, v_item->>'url', v_cal->>'error');
+            END IF;
+
             v_offer := jsonb_build_object(
                 'shop_name', v_src.name,
                 'address', v_item->>'address',
@@ -190,7 +320,8 @@ BEGIN
         'fetched', v_fetched,
         'parsed', v_parsed_n,
         'skipped', v_skipped,
-        'errors', v_errors);
+        'errors', v_errors,
+        'daily', v_daily_n);
 END $$ LANGUAGE plpgsql;
 
 -- Применение собранных данных одной сети к рабочей таблице
@@ -202,7 +333,9 @@ CREATE OR REPLACE FUNCTION ingest.apply_source(
 DECLARE
     v_src          catalog.shop_sources%ROWTYPE;
     v_row          ingest.staged_offers%ROWTYPE;
+    v_daily        ingest.staged_offers_daily%ROWTYPE;
     v_old          public.shops%ROWTYPE;
+    v_shop_id      bigint;
     v_lat          double precision;
     v_lon          double precision;
     v_valid        int;
@@ -211,6 +344,7 @@ DECLARE
     v_updated      int := 0;
     v_deactivated  int := 0;
     v_reactivated  int := 0;
+    v_offers       int := 0;
     v_changed      boolean;
     v_ok           boolean;
 BEGIN
@@ -224,6 +358,9 @@ BEGIN
     INTO v_valid, v_rejected
     FROM ingest.staged_offers
     WHERE run_id = p_run_id AND source_id = p_source_id;
+
+    -- деактивация и очистка будущих событий только при полной выдаче
+    v_ok := p_allow_deactivate AND v_valid >= v_src.min_rows AND v_rejected = 0;
 
     FOR v_row IN
         SELECT * FROM ingest.staged_offers
@@ -313,9 +450,101 @@ BEGIN
         END IF;
     END LOOP;
 
-    -- деактивация только при полной и правдоподобной выдаче
-    v_ok := p_allow_deactivate AND v_valid >= v_src.min_rows AND v_rejected = 0;
+    -- предложения по датам из календарей и расписаний
+    FOR v_daily IN
+        SELECT * FROM ingest.staged_offers_daily
+        WHERE run_id = p_run_id AND source_id = p_source_id
+    LOOP
+        SELECT id INTO v_shop_id
+        FROM public.shops
+        WHERE source_id = p_source_id AND address_norm = v_daily.address_norm;
 
+        CONTINUE WHEN v_shop_id IS NULL;
+
+        INSERT INTO catalog.shop_offers (
+            shop_id, offer_date, kind, title, discount, color,
+            discount_value, discount_percent, source_url, run_id
+        ) VALUES (
+            v_shop_id, v_daily.offer_date, v_daily.kind, v_daily.title,
+            v_daily.discount, v_daily.color, v_daily.discount_value,
+            v_daily.discount_percent, v_daily.source_url, p_run_id
+        )
+        ON CONFLICT (shop_id, offer_date, kind, title) DO UPDATE
+        SET discount = excluded.discount,
+            color = excluded.color,
+            discount_value = excluded.discount_value,
+            discount_percent = excluded.discount_percent,
+            source_url = excluded.source_url,
+            run_id = excluded.run_id,
+            fetched_at = now();
+
+        v_offers := v_offers + 1;
+    END LOOP;
+
+    -- убираем отменённые будущие события, если сеть отдала полный календарь
+    IF v_ok AND EXISTS (
+        SELECT 1 FROM ingest.staged_offers_daily
+        WHERE run_id = p_run_id AND source_id = p_source_id
+    ) THEN
+        DELETE FROM catalog.shop_offers o
+        USING public.shops s
+        WHERE o.shop_id = s.id
+          AND s.source_id = p_source_id
+          AND o.offer_date >= current_date
+          AND o.offer_date <= (
+              SELECT max(offer_date) FROM ingest.staged_offers_daily
+              WHERE run_id = p_run_id AND source_id = p_source_id
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM ingest.staged_offers_daily d
+              WHERE d.run_id = p_run_id
+                AND d.source_id = p_source_id
+                AND d.address_norm = s.address_norm
+                AND d.offer_date = o.offer_date
+                AND d.kind = o.kind
+                AND d.title = o.title
+          );
+    END IF;
+
+    -- сегодняшнее предложение для сетей без календаря
+    FOR v_row IN
+        SELECT * FROM ingest.staged_offers
+        WHERE run_id = p_run_id AND source_id = p_source_id AND is_valid
+    LOOP
+        SELECT id INTO v_shop_id
+        FROM public.shops
+        WHERE source_id = p_source_id AND address_norm = v_row.address_norm;
+
+        CONTINUE WHEN v_shop_id IS NULL;
+
+        IF NOT EXISTS (
+            SELECT 1 FROM catalog.shop_offers
+            WHERE shop_id = v_shop_id AND offer_date = current_date
+        ) THEN
+            INSERT INTO catalog.shop_offers (
+                shop_id, offer_date, kind, title, discount, color,
+                discount_value, discount_percent, source_url, run_id
+            ) VALUES (
+                v_shop_id, current_date,
+                coalesce(nullif(v_row.discount_kind, ''), 'other'),
+                coalesce(nullif(v_row.discount, ''), 'Без предложения'),
+                v_row.discount, v_row.color, v_row.discount_value,
+                v_row.discount_percent, v_row.source_url, p_run_id
+            )
+            ON CONFLICT (shop_id, offer_date, kind, title) DO UPDATE
+            SET discount = excluded.discount,
+                color = excluded.color,
+                discount_value = excluded.discount_value,
+                discount_percent = excluded.discount_percent,
+                source_url = excluded.source_url,
+                run_id = excluded.run_id,
+                fetched_at = now();
+
+            v_offers := v_offers + 1;
+        END IF;
+    END LOOP;
+
+    -- деактивация только при полной и правдоподобной выдаче
     IF v_ok THEN
         FOR v_old IN
             SELECT s.* FROM public.shops s
@@ -351,6 +580,7 @@ BEGIN
         'updated', v_updated,
         'reactivated', v_reactivated,
         'deactivated', v_deactivated,
+        'offers', v_offers,
         'deactivation_allowed', v_ok);
 END $$ LANGUAGE plpgsql;
 
