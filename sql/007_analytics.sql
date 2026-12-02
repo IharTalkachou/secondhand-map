@@ -101,12 +101,22 @@ CREATE OR REPLACE FUNCTION catalog.nearest_microdistrict(
     LIMIT 1
 $$ LANGUAGE sql;
 
--- Оценка микрорайонов по магазинам внутри (приближение по ближайшему центру)
-CREATE OR REPLACE FUNCTION catalog.microdistrict_scores(
+-- Оценка микрорайонов по магазинам внутри (приближение по ближайшему центру).
+-- Формула «топ-3» (тестовая):
+--   0.50 * средний вес трёх лучших адресов
+-- + 0.35 * min(адресов с предложением, 5) / 5
+-- + 0.15 * средний вес всех адресов
+-- Уникальность считается по address_norm: один адрес в двух сетях = одна точка.
+DROP VIEW IF EXISTS public.v_microdistrict_scores;
+DROP FUNCTION IF EXISTS catalog.microdistrict_scores(date);
+
+CREATE FUNCTION catalog.microdistrict_scores(
     p_date date DEFAULT current_date
 ) RETURNS TABLE (
     name text,
     shops bigint,
+    locations bigint,
+    offers bigint,
     green bigint,
     orange bigint,
     red bigint,
@@ -128,10 +138,16 @@ WITH offers AS (
 assigned AS (
     SELECT s.id,
            s.shop_name,
-           coalesce(of.color,
-                    CASE WHEN p_date = current_date THEN s.color END) AS color,
+           s.address_norm,
+           CASE coalesce(of.color,
+                         CASE WHEN p_date = current_date THEN s.color END)
+               WHEN 'green' THEN 1.0
+               WHEN 'orange' THEN 0.65
+               WHEN 'red' THEN 0.3
+               ELSE 0.0
+           END AS w,
            coalesce(of.discount_percent,
-                    CASE WHEN p_date = current_date THEN s.discount_percent END) AS percent,
+                    CASE WHEN p_date = current_date THEN s.discount_percent END) AS pct,
            m.name
     FROM public.shops s
     LEFT JOIN offers of ON of.shop_id = s.id
@@ -145,28 +161,63 @@ assigned AS (
       AND s.geom IS NOT NULL
       AND s.city = 'Минск'
       AND (p_date = current_date OR of.shop_id IS NOT NULL)
+),
+locations AS (
+    -- один адрес может встречаться у нескольких сетей — берём лучший цвет
+    SELECT name,
+           address_norm,
+           max(w) AS w,
+           max(pct) AS pct
+    FROM assigned
+    GROUP BY name, address_norm
+),
+agg AS (
+    SELECT l.name,
+           count(*) AS locations,
+           count(*) FILTER (WHERE l.w > 0) AS offers,
+           count(*) FILTER (WHERE l.w >= 1.0) AS green,
+           count(*) FILTER (WHERE l.w > 0.5 AND l.w < 1.0) AS orange,
+           count(*) FILTER (WHERE l.w > 0 AND l.w <= 0.5) AS red,
+           count(*) FILTER (WHERE l.w = 0) AS gray,
+           avg(l.w) AS avg_w,
+           max(l.pct) AS best_percent,
+           (
+               SELECT avg(t.w)
+               FROM (
+                   SELECT l2.w
+                   FROM locations l2
+                   WHERE l2.name = l.name
+                   ORDER BY l2.w DESC
+                   LIMIT 3
+               ) t
+           ) AS top3_w,
+           (SELECT count(*) FROM assigned a2 WHERE a2.name = l.name) AS shops,
+           (
+               SELECT string_agg(DISTINCT a3.shop_name, ', ' ORDER BY a3.shop_name)
+               FROM assigned a3
+               WHERE a3.name = l.name
+           ) AS chains
+    FROM locations l
+    GROUP BY l.name
 )
-SELECT name,
-       count(*) AS shops,
-       count(*) FILTER (WHERE color = 'green') AS green,
-       count(*) FILTER (WHERE color = 'orange') AS orange,
-       count(*) FILTER (WHERE color = 'red') AS red,
-       count(*) FILTER (WHERE color = 'gray' OR color IS NULL) AS gray,
+SELECT agg.name,
+       agg.shops,
+       agg.locations,
+       agg.offers,
+       agg.green,
+       agg.orange,
+       agg.red,
+       agg.gray,
        round(100 * (
-           0.7 * avg(CASE color
-               WHEN 'green' THEN 1.0
-               WHEN 'orange' THEN 0.65
-               WHEN 'red' THEN 0.3
-               ELSE 0.1
-           END)
-           + 0.3 * least(count(*), 4)::numeric / 4
+           0.5 * coalesce(agg.top3_w, 0)
+           + 0.35 * least(agg.offers, 5)::numeric / 5
+           + 0.15 * agg.avg_w
        ), 0) AS score,
-       max(percent) AS best_percent,
-       string_agg(DISTINCT shop_name, ', ' ORDER BY shop_name) AS chains
-FROM assigned
-GROUP BY name
-ORDER BY score DESC, shops DESC
+       agg.best_percent,
+       agg.chains
+FROM agg
+ORDER BY score DESC, agg.locations DESC, agg.name
 $$ LANGUAGE sql;
 
-CREATE OR REPLACE VIEW public.v_microdistrict_scores AS
+CREATE VIEW public.v_microdistrict_scores AS
 SELECT * FROM catalog.microdistrict_scores(current_date);

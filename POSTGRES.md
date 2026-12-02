@@ -326,6 +326,13 @@ SELECT * FROM public.v_microdistrict_scores;
   weekend / other);
 - `catalog.microdistricts` — 37 центров микрорайонов (точки OSM).
 
+`catalog.microdistrict_scores(date)` возвращает `shops` (строки магазинов),
+`locations` (уникальные адреса), `offers` (адреса с предложением),
+green/orange/red/gray, `score`, `best_percent`, `chains`. Формула «топ-3»:
+50% средний вес трёх лучших адресов + 35% число адресов с предложением
+(до 5) + 15% средний вес всех адресов. Дубли адресов между сетями считаются
+один раз; расстояние в оценку не входит.
+
 Импорт микрорайонов:
 
 ```powershell

@@ -176,8 +176,11 @@ SELECT * FROM catalog.nearest_shops(27.560, 53.900, 1000, 5);
 - `data/minsk_microdistricts.geojson` — 37 центров из OpenStreetMap;
 - `scripts/import_microdistricts.py` — импорт в `catalog.microdistricts`;
 - `catalog.nearest_microdistrict(lon, lat)` — ближайший микрорайон;
-- `catalog.microdistrict_scores(date)` — магазины, green/orange/red/gray,
-  оценка (70% качество + 30% количество), лучший процент, список сетей.
+- `catalog.microdistrict_scores(date)` — магазины (`shops`), уникальные адреса
+  (`locations`), green/orange/red/gray, оценка, лучший процент, список сетей.
+  Формула «топ-3»: 50% средний вес трёх лучших адресов + 35% число адресов
+  с предложением (до 5) + 15% средний вес всех адресов. Дубли адресов между
+  сетями считаются один раз, расстояние в оценку не входит.
 
 Официальных полигонов микрорайонов в открытых данных нет, поэтому
 принадлежность определяется по ближайшему центру. Для продакшна лучше
