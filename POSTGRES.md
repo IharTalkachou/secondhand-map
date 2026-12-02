@@ -214,50 +214,88 @@ SELECT count(*) AS rows, count(geom) AS with_geom FROM shops;
 
 ## 4. Что сейчас есть в базе
 
-Срез на 30.11.2026, после установки PostGIS:
+Срез на 02.12.2026.
 
-**Сервер:** PostgreSQL 18.3 + PostGIS 3.7.0, кодировка UTF8.
+**Сервер:** PostgreSQL 18.3 + PostGIS 3.7.0 + `plpython3u` (Python 3.13).
 
-**Базы данных:**
+**Базы:** `postgres`, `secondhand_map`, тестовая `secondhand_lab`
+(её можно удалить: `DROP DATABASE secondhand_lab;`).
 
-| База | Владелец | Размер |
-|---|---|---|
-| `postgres` | postgres | 8 MB |
-| `secondhand_map` | postgres | 16 MB |
+**Схемы:**
 
-**Схемы:** пользовательская `public` (владелец `pg_database_owner`) плюс системные `pg_catalog`, `information_schema`, `pg_toast`, а также схемы PostGIS (`topology` не устанавливалась).
+| Схема | Содержимое |
+|---|---|
+| `public` | рабочая таблица `shops` (56 строк) и представления `v_*` |
+| `catalog` | `shop_sources`, `shop_changes`, `geocode_overrides`, `geocode_queue` |
+| `ingest` | `parse_runs`, `parse_run_sources`, `parse_events`, `raw_pages`, `staged_offers` |
+| `py` | PL/Python-функции загрузки и разбора |
 
-**Таблицы:** `public.shops` (32 строки) и системные таблицы PostGIS, включая `public.spatial_ref_sys`.
+**Структура `public.shops` (кратко):**
 
-**Структура `shops`:**
+| Колонка | Примечание |
+|---|---|
+| `id` | PK, identity |
+| `source_id` | FK на `catalog.shop_sources` |
+| `shop_name`, `address` | как на сайте |
+| `address_norm` | нормализованный ключ |
+| `city` | канонический город |
+| `discount`, `color` | акция и цвет |
+| `discount_kind`, `discount_value`, `discount_percent` | структурированная скидка |
+| `lat`, `lon` | координаты |
+| `geom` | генерируемая `geometry(Point, 4326)` |
+| `is_active`, `deactivated_at` | вместо удаления |
+| `first_seen_at`, `last_seen_at`, `changed_at`, `updated_at` | время наблюдений и изменений |
+| `needs_geocode` | ждёт ручного геокодинга |
+| `source_url` | ссылка на источник |
 
-| Колонка | Тип | NULL | По умолчанию |
-|---|---|---|---|
-| `id` | bigint | нет | identity |
-| `shop_name` | text | нет | — |
-| `address` | text | нет | — |
-| `discount` | text | да | — |
-| `color` | text | да | — |
-| `lat` | double precision | да | — |
-| `lon` | double precision | да | — |
-| `updated_at` | timestamp with time zone | нет | `CURRENT_TIMESTAMP` |
-| `geom` | geometry(Point, 4326) | да | вычисляется из `lon`/`lat` |
+**Индексы:** `shops_pkey` по `id`, уникальный `shops_source_norm_uidx`
+по `(source_id, address_norm)`, GiST `shops_geom_gix` по `geom`.
 
-`geom` — генерируемая колонка:
+**Данные по сетям:** МодаМакс — 24, ЭкономСити — 20, Адзенне — 12.
+У всех 56 строк заполнена `geom`.
+
+**Расширения:** `plpgsql`, `postgis`, `plpython3u`.
+
+## 4a. Сбор данных внутри базы
 
 ```sql
-ST_SetSRID(ST_MakePoint(lon, lat), 4326)
+-- полный прогон
+CALL ingest.run_all('manual'::text);
+
+-- состояние источников
+SELECT * FROM ingest.health();
+SELECT * FROM public.v_last_runs;
+
+-- отпечаток активного набора (для проверки идемпотентности)
+SELECT ingest.fingerprint();
+
+-- журнал событий прогона
+SELECT * FROM ingest.parse_events ORDER BY ts DESC LIMIT 20;
+
+-- очередь ручного геокодинга
+SELECT * FROM public.v_geocode_queue;
 ```
 
-**Индексы:** `shops_pkey` по `id`, уникальный `shops_shop_name_address_key` по `(shop_name, address)`, GiST-индекс `shops_geom_gix` по `geom`.
+Запуск из PowerShell с логом в `logs/`:
 
-**Данные по сетям:** ЭкономСити — 19, Адзенне — 13. У всех 32 строк заполнена `geom`.
+```powershell
+powershell -NoProfile -File scripts\run_ingest.ps1
+```
 
-**Роли:** 17 всего. Входить может только `postgres` (суперпользователь). Остальные 16 — встроенные служебные роли PostgreSQL (`pg_monitor`, `pg_read_all_data`, `pg_write_all_data` и т.п.), у них нет права входа.
+Что важно знать:
 
-**Членство:** `pg_monitor` включает `pg_read_all_settings`, `pg_read_all_stats`, `pg_stat_scan_tables`.
-
-**Расширения:** `plpgsql` 1.0 (по умолчанию) и `postgis` 3.7.0.
+- `pg_cron` в Windows-сборке нет. Расписание — cron на облачной VM после
+  переноса базы; локально сбор запускается вручную.
+- `plpython3u` требует Python 3.13 и `beautifulsoup4` в `py313_libs/`;
+  установка — `scripts/install_plpython_deps.ps1`.
+- В PL/Python нельзя присваивать переменной с именем аргумента
+  (`UnboundLocalError`) — использовать другие имена.
+- Снапшоты HTML (`raw_pages`) чистятся через 30 дней, события — через 90,
+  прогоны — через 365 (`ingest.cleanup`).
+- `CALL ingest.run_all(...)` нельзя выполнять внутри явной транзакции:
+  процедура делает `COMMIT` между фазами.
+- Сеть, вернувшая неполную выдачу, не деактивирует свои магазины: статус
+  прогона становится `partial`, данные остаются.
 
 ## 5. Полезные запросы к shops
 
@@ -287,25 +325,30 @@ ORDER BY shop_name;
 ```sql
 CREATE ROLE cogis_ro LOGIN PASSWORD 'надёжный_пароль';
 GRANT CONNECT ON DATABASE secondhand_map TO cogis_ro;
-GRANT USAGE ON SCHEMA public TO cogis_ro;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO cogis_ro;
+GRANT USAGE ON SCHEMA public, catalog, ingest TO cogis_ro;
+GRANT SELECT ON ALL TABLES IN SCHEMA public, catalog, ingest TO cogis_ro;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
     GRANT SELECT ON TABLES TO cogis_ro;
 ```
 
-Для парсера — чтение и запись:
+Для запуска сбора — запись в рабочие схемы и execute на функции:
 
 ```sql
 CREATE ROLE parser LOGIN PASSWORD 'надёжный_пароль';
 GRANT CONNECT ON DATABASE secondhand_map TO parser;
-GRANT USAGE, CREATE ON SCHEMA public TO parser;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO parser;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO parser;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
+GRANT USAGE ON SCHEMA public, catalog, ingest, py TO parser;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public, catalog, ingest TO parser;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public, catalog, ingest TO parser;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA py, ingest TO parser;
+GRANT EXECUTE ON ALL PROCEDURES IN SCHEMA ingest TO parser;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public, catalog, ingest
     GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO parser;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
+ALTER DEFAULT PRIVILEGES IN SCHEMA public, catalog, ingest
     GRANT USAGE, SELECT ON SEQUENCES TO parser;
 ```
+
+Создавать PL/Python-функции может только суперпользователь: `plpython3u` —
+недоверенный язык. Роль `parser` их только выполняет.
 
 Не давать приложениям роль `postgres`. Удалить роль:
 

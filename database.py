@@ -1,3 +1,14 @@
+'''
+УСТАРЕЛО с 02.12.2026.
+
+Сбор и обновление данных перенесены в PostgreSQL:
+    CALL ingest.run_all('cron');
+
+Актуальная реализация — sql/002_py.sql и sql/004_ingest.sql,
+запуск — scripts/run_ingest.ps1. Файл оставлен как архив; ручные
+координаты из CORRECTIONS перенесены в catalog.geocode_overrides.
+'''
+
 import os
 import sys
 import time

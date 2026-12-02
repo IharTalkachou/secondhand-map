@@ -5,42 +5,52 @@
 Flask-приложение и HTTP-API удалены: локальный просмотр — в QGIS, публикация —
 в CoGIS.
 
-## Текущий статус (30.11.2026)
+## Текущий статус (02.12.2026)
 
-- В базе 32 магазина: ЭкономСити — 19, Адзенне — 13.
-- PostgreSQL 18.3 + PostGIS 3.7.0, у таблицы `shops` есть `geom` (Point, 4326)
-  и GiST-индекс.
-- QGIS 3.42.3 установлен; локальный проект собран — `qgis/secondhand_local.qgz`
-  (слой `public.shops`, стиль, подписи, алиасы, attribution OSM), стиль отдельно
-  в `qgis/secondhand_shops.qml`, сборка — `qgis/build_project.py`. Публикация
-  в CoGIS — следующий этап.
-- Дамп базы с геометрией: `backups/secondhand_map_2026-11-30.dump`
-  (каталог `backups/` в git не попадает).
+- В базе 56 магазинов: МодаМакс — 24, ЭкономСити — 20, Адзенне — 12.
+- Сбор и обновление выполняются **внутри PostgreSQL**: PL/Python-функции
+  (`py.*`) качают и разбирают страницы, PL/pgSQL (`ingest.*`) пишет данные.
+  Точка входа — `CALL ingest.run_all('cron')`.
+- Схемы: `catalog` — справочники и данные, `ingest` — журнал прогонов,
+  снапшоты HTML и промежуточная витрина, `py` — PL/Python. Рабочая таблица
+  осталась `public.shops`, чтобы не ломать QGIS.
+- Вместо удаления используется деактивация (`is_active`), история изменений
+  хранится в `catalog.shop_changes`, журнал прогонов — в `ingest.parse_runs`.
+- Геокодинг ручной: точки без координат попадают в `catalog.geocode_queue`,
+  выгрузка/загрузка CSV — `scripts/geocode_export.py` и
+  `scripts/geocode_import.py`.
+- QGIS-проект пересобран: 56 объектов, фильтр `is_active`, три сети.
+- PostgreSQL 18.3 + PostGIS 3.7.0, PL/Python работает на Python 3.13,
+  `beautifulsoup4` лежит в `py313_libs/` (в git не попадает).
 
 ## Стек
 
-- Python 3.10, виртуальное окружение `venv/`
-- PostgreSQL 18 + PostGIS 3.7 (локальная служба `postgresql-x64-18`)
+- PostgreSQL 18 + PostGIS 3.7 + PL/Python (Python 3.13, `beautifulsoup4`)
 - QGIS 3.42
 - CoGIS Server/Portal (свой развёрнутый сервер)
-- psycopg, python-dotenv, BeautifulSoup, cloudscraper, curl_cffi, geopy
+- Python 3.10 + `venv/` — только для служебных скриптов (psycopg, dotenv)
 
 ## Структура
 
 | Путь | Назначение |
 |---|---|
-| `scraper.py` | Парсеры МодаМакс, ЭкономСити, Адзенне |
-| `database.py` | Схема PostgreSQL, геокодинг, синхронизация данных |
+| `sql/` | Миграции схемы и PL/Python-логики (применяются по порядку) |
+| `scripts/apply_sql.ps1` | Применение миграций к базе |
+| `scripts/install_plpython_deps.ps1` | Установка `beautifulsoup4` для Python 3.13 |
+| `scripts/run_ingest.ps1` | Запуск сбора (`CALL ingest.run_all`) с логом в `logs/` |
+| `scripts/geocode_export.py` | Выгрузка очереди ручного геокодинга в CSV |
+| `scripts/geocode_import.py` | Загрузка координат из CSV в рабочую таблицу |
 | `db.py` | Подключение к PostgreSQL из `DATABASE_URL` |
 | `migrate_sqlite_to_pg.py` | Перенос данных из `shops.db` в PostgreSQL |
 | `POSTGRES.md` | Шпаргалка по PostgreSQL, PostGIS, ролям и дампам |
 | `AGENTS.md` | Контекст проекта: состояние, модель данных, правила, план этапов |
-| `qgis/` | QGIS-проект `secondhand_local.qgz`, стиль `.qml`, скрипт сборки `build_project.py` |
+| `qgis/` | QGIS-проект `secondhand_local.qgz`, стиль `.qml`, скрипт сборки |
+| `py313_libs/` | Зависимости PL/Python (в git не попадает) |
+| `logs/` | Текстовые логи запусков (в git не попадает) |
 | `backups/` | Локальные дампы БД (игнорируются git) |
-| `shops.db` | Старая SQLite-база, архив и источник миграции |
+| `scraper.py`, `database.py` | **Устарели**: старый файловый сбор, оставлены как архив |
 
-Планируемые каталоги: `scripts/` (импорт CSV, обслуживание), `sql/` (миграции
-схемы).
+Планируемые каталоги: страница документации CSV в CoGIS Portal, тесты.
 
 ## Настройка
 
@@ -59,39 +69,81 @@ Flask-приложение и HTTP-API удалены: локальный про
    Start-Service postgresql-x64-18   # от администратора, если остановлена
    ```
 
-4. Создать базу, таблицу и перенести старые данные:
+4. Установить зависимости PL/Python (Python 3.13 — под него собран PostgreSQL 18):
 
    ```powershell
-   .\venv\Scripts\python.exe migrate_sqlite_to_pg.py
+   powershell -NoProfile -File scripts\install_plpython_deps.ps1
    ```
 
-5. Включить PostGIS и геометрию (для новой базы):
+5. Применить миграции (создаст схемы, таблицы, функции и заполнит новые поля):
 
-   ```sql
-   CREATE EXTENSION IF NOT EXISTS postgis;
-
-   ALTER TABLE shops
-     ADD COLUMN IF NOT EXISTS geom geometry(Point, 4326)
-     GENERATED ALWAYS AS (ST_SetSRID(ST_MakePoint(lon, lat), 4326)) STORED;
-
-   CREATE INDEX IF NOT EXISTS shops_geom_gix ON shops USING GIST (geom);
+   ```powershell
+   powershell -NoProfile -File scripts\apply_sql.ps1
    ```
+
+   Скрипт идемпотентен, его можно запускать повторно. Для чистой базы сначала
+   выполните `migrate_sqlite_to_pg.py` или восстановите дамп, затем миграции.
 
 ## Обновление данных с сайтов
 
 ```powershell
-.\venv\Scripts\python.exe database.py
+powershell -NoProfile -File scripts\run_ingest.ps1
 ```
 
-Перед запуском по расписанию нужно исправить логику удаления в `save_to_db()`
-(см. `AGENTS.md`, этап D): сеть, которая вернула пустой список, не должна
-удалять свои магазины.
+Или напрямую:
+
+```sql
+CALL ingest.run_all('manual'::text);   -- 'cron' для расписания
+```
+
+Что происходит: по каждой сети скачивается страница, HTML сохраняется в
+`ingest.raw_pages`, разбор идёт в `ingest.staged_offers`, затем
+`ingest.apply_source` делает upsert в `public.shops`, пишет историю в
+`catalog.shop_changes` и только при полной выдаче деактивирует пропавшие точки.
+Сети изолированы: сбой одной не затрагивает остальные и не удаляет данные.
+
+Проверка состояния:
+
+```sql
+SELECT * FROM ingest.health();
+SELECT * FROM public.v_last_runs;
+SELECT ingest.fingerprint();          -- отпечаток активного набора
+SELECT * FROM ingest.parse_events ORDER BY ts DESC LIMIT 20;
+```
+
+Текстовый лог запуска дополнительно пишется в `logs/ingest_*.log`.
+
+### Расписание
+
+`pg_cron` в Windows-сборке отсутствует. Расписание будет настроено через cron
+на облачной VM после переноса базы; Планировщик задач Windows не используем.
+Локально сбор запускается вручную командой выше.
+
+## Ручной геокодинг новых точек
+
+Новые магазины без координат не теряются: они вставляются с
+`needs_geocode = true` и попадают в `catalog.geocode_queue`.
+
+```powershell
+# 1. выгрузить очередь в CSV (разделитель «;», UTF-8)
+.\venv\Scripts\python.exe scripts\geocode_export.py
+
+# 2. заполнить lat/lon в exports\geocode_queue.csv
+
+# 3. проверить и загрузить
+.\venv\Scripts\python.exe scripts\geocode_import.py --file exports\geocode_queue.csv --dry-run
+.\venv\Scripts\python.exe scripts\geocode_import.py --file exports\geocode_queue.csv
+```
+
+Импорт проверяет диапазон координат (Беларусь), пишет историю в
+`catalog.shop_changes` и снимает точку с `needs_geocode`.
 
 ## Работа в QGIS
 
-Локальный проект уже собран: `qgis/secondhand_local.qgz` (слой `public.shops`,
-стиль, подписи, алиасы, attribution). Подробности и пересборка — в
-`qgis/README.md`:
+Локальный проект уже собран: `qgis/secondhand_local.qgz` (слой `public.shops`
+с фильтром `is_active AND geom IS NOT NULL`, стиль, подписи, алиасы,
+attribution). Три сети: МодаМакс — треугольник, ЭкономСити — круг,
+Адзенне — квадрат. Подробности и пересборка — в `qgis/README.md`:
 
 ```powershell
 & 'C:\Program Files\QGIS 3.42.3\bin\python-qgis.bat' qgis\build_project.py

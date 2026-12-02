@@ -1,3 +1,13 @@
+'''
+УСТАРЕЛО с 02.12.2026.
+
+Парсеры перенесены в PL/Python-функции PostgreSQL (sql/002_py.sql):
+py.parse_modamax, py.parse_econom, py.parse_adzenne_listing,
+py.parse_adzenne_shop, py.color_for.
+
+Файл оставлен как архив и справка по вёрстке источников.
+'''
+
 from bs4 import BeautifulSoup
 import re
 import os
@@ -358,14 +368,17 @@ def get_discounts_adzenne():
             # ищу ячейку сегодняшнего дня
             today_cell = shop_soup.find('td', class_='simcal-today')
             discount_text = ''
-            
-            today_cell_classes = today_cell.get('class', [])
-            
-            if 'simcal-today-has-events' in today_cell_classes:
+
+            # у части магазинов календаря на странице нет — не теряем магазин,
+            # просто считаем, что особых предложений сегодня нет
+            if today_cell is None:
+                print(f'    [Warn] Адзенне: нет ячейки календаря на {clean_address}')
+                discount_text = 'Нет специальных предложений.'
+            elif 'simcal-today-has-events' in today_cell.get('class', []):
                 # ищу заголовок предложения
                 titles = today_cell.find_all(class_='simcal-event-title')
                 events = []
-                
+
                 for t in titles:
                     txt = t.get_text(strip=True)
                     # если текст - из словаря - заменяю на нужный текст
@@ -373,7 +386,7 @@ def get_discounts_adzenne():
                         events.append(f'{txt} ({EMOJI_MAP[txt]})')
                     elif txt:
                         events.append(txt)
-                
+
                 if events:
                     discount_text = ' + '.join(events)
             else:

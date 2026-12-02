@@ -8,262 +8,264 @@
 публикует их на карте через QGIS и CoGIS Portal.
 
 Общение с пользователем — на русском. Комментарии в коде и тексты интерфейса
-тоже на русском. Стиль кода — простой, читаемый, с docstring/комментариями,
-как в существующих файлах.
+тоже на русском. Стиль кода — простой, читаемый, с комментариями.
 
-## Текущее состояние (30.11.2026)
+## Текущее состояние (02.12.2026)
 
-- **Flask-приложение удалено.** `app.py` и `templates/map.html` больше нет,
-  HTTP-API не используется. Локальный просмотр данных — в QGIS.
-- Целевой контур публикации: **PostgreSQL/PostGIS → QGIS-проект → CoGIS Server
-  → CoGIS Portal → CoGIS Mobile**.
-- Локальная PostgreSQL 18.3, база `secondhand_map`, таблица `public.shops`.
-- Установлен **PostGIS 3.7.0**. У таблицы `shops` есть вычисляемая колонка
-  `geom geometry(Point, 4326)` и GiST-индекс `shops_geom_gix`.
-- В базе **32 магазина**:
-  - ЭкономСити — 19;
-  - Адзенне — 13.
-- Парсер МодаМакс в коде есть, но данных этой сети в базе сейчас **нет**.
-- QGIS 3.42.3 установлен. Локальный проект собран: `qgis/secondhand_local.qgz`
-  (слой `public.shops`, стиль, подписи, алиасы, attribution OSM), стиль отдельно
-  в `qgis/secondhand_shops.qml`, пересборка — `qgis/build_project.py`
-  (PyQGIS, пароль в проект не попадает). Публикация в CoGIS ещё не сделана.
-- Есть свой **CoGIS Server/Portal** с доступом к Manager и конструктору.
-  Продакшн-база будет на одной инфраструктуре с CoGIS, обновление — по cron.
-  Развёртывание на VM отложено до завершения локальных работ: сначала нужно
-  рабочее обновление данных (Этап D), импорт CSV (Этап C) и дополнительные
-  атрибуты объектов (Этап B).
-- Дамп базы с PostGIS и `geom`: `backups/secondhand_map_2026-11-30.dump`.
-  Каталог `backups/` и файлы `*.dump` исключены из git.
-- Блок аналитики (диаграмма Вороного, `analytics.py`, `/api/voronoi`)
-  **удалён по решению пользователя**. Не возвращать его без явной просьбы.
-- Старая SQLite `shops.db` сохранена как архив и источник для миграции.
-- Портативный кластер `.pg/` больше не используется: работает системная служба
-  PostgreSQL. Папку можно удалить, когда пользователь подтвердит.
+- Сбор и обновление выполняются **внутри PostgreSQL**:
+  - PL/Python (`py.*`) — загрузка страниц, разбор, нормализация адресов;
+  - PL/pgSQL (`ingest.*`) — журнал, upsert, история, деактивация;
+  - точка входа — `CALL ingest.run_all('cron')`.
+- В базе **56 магазинов**: МодаМакс — 24, ЭкономСити — 20, Адзенне — 12.
+  МодаМакс снова собирается (в ноябре парсер не отдавал данные).
+- Схемы:
+  - `catalog` — справочники и данные: `shop_sources`, `shop_changes`,
+    `geocode_overrides`, `geocode_queue`;
+  - `ingest` — журнал и промежуточные данные: `parse_runs`,
+    `parse_run_sources`, `parse_events`, `raw_pages`, `staged_offers`;
+  - `py` — PL/Python-функции;
+  - `public` — рабочая таблица `shops` (чтобы не ломать QGIS) и представления.
+- Вместо удаления используется деактивация (`is_active`), история изменений —
+  `catalog.shop_changes`. Деактивация разрешена только при полном и
+  правдоподобном прогоне сети.
+- Геокодинг **ручной**: новые точки без координат попадают в
+  `catalog.geocode_queue`; экспорт/импорт CSV —
+  `scripts/geocode_export.py` и `scripts/geocode_import.py`.
+- QGIS-проект пересобран: 56 объектов, фильтр `is_active AND geom IS NOT NULL`,
+  три сети (треугольник / круг / квадрат), алиасы новых полей.
+- PostgreSQL 18.3 + PostGIS 3.7.0. PL/Python собран под Python 3.13
+  (`C:\Program Files\Python313`), `beautifulsoup4` лежит в `py313_libs/`
+  (в git не попадает).
+- Старые `scraper.py` и `database.py` — **архив**, в работе не используются.
+- Дампы: `backups/before_ingest_schema_2026-12-02.dump`,
+  `backups/before_plpython_2026-12-02.dump` и др. Каталог в git не попадает.
 
 ## Стек и окружение
 
-- Windows, Python 3.10, виртуальное окружение `venv/`.
-- psycopg 3.3.9, python-dotenv, BeautifulSoup, cloudscraper, curl_cffi, geopy.
-- PostgreSQL 18.3 + PostGIS 3.7.0: `F:\PostgreSQL\18`, порт `5432`,
-  служба `postgresql-x64-18` (запускается автоматически).
-- База: `secondhand_map`, суперпользователь `postgres`.
+- Windows, PostgreSQL 18.3 + PostGIS 3.7.0 (`F:\PostgreSQL\18`, служба
+  `postgresql-x64-18`, работает под `NT AUTHORITY\NetworkService`).
+- `plpython3u` установлен в базе `secondhand_map`; Python 3.13.
+- `pg_cron` в Windows-сборке **отсутствует**. Расписание — системный cron на
+  облачной VM после переноса базы; локально сбор запускается вручную.
+  Планировщик задач Windows не используем.
 - QGIS 3.42.3: `C:\Program Files\QGIS 3.42.3`.
-- CoGIS Server/Portal — отдельный развёрнутый сервер, доступ через веб.
-- Строка подключения и пароль — в `.env` (в git не попадает). Не выводить пароль
-  в ответах и не коммитить `.env`.
+- Python 3.10 + `venv/` — только для служебных скриптов (psycopg, dotenv).
+- `beautifulsoup4==4.14.3` для PL/Python — `requirements-plpython.txt`,
+  установка `scripts/install_plpython_deps.ps1` в `py313_libs/`.
+- Зависимости PL/Python подключаются в `sys.path` внутри функций; путь
+  `F:\secondhand-map\py313_libs` прописан в `sql/002_py.sql`. При переносе на
+  другую машину путь нужно изменить.
+- Строка подключения и пароль — в `.env` (в git не попадает). Не выводить
+  пароль в ответах и не коммитить `.env`.
 - `psql`: `F:\PostgreSQL\18\bin\psql.exe`.
 
-## Целевая архитектура
+## Архитектура сбора
 
 ```
-scraper.py (3 сети)
-      ↓
-database.py / cron на VM
-      ↓
-PostgreSQL 18 + PostGIS: shops (+ geom, is_active, история)
-      ↓
-QGIS-проект .qgz: иконки, цвета, подписи, display name, алиасы полей
-      ↓
-CoGIS Server: картографический сервис (WMS/WFS/REST, опц. тайлы)
-      ↓
-CoGIS Portal: карта, фильтры, карточки объектов
-      ↓
-CoGIS Mobile
+cron на облачной VM (каждые 6 ч; локально — вручную)
+  └─ scripts\run_ingest.ps1 → psql -c "CALL ingest.run_all('cron')"
+       ├─ advisory lock (защита от параллельных прогонов)
+       ├─ INSERT ingest.parse_runs
+       ├─ по каждой сети:
+       │    ingest.collect_source(code, run_id)
+       │      py.fetch      → ingest.raw_pages
+       │      py.parse_*    → ingest.staged_offers
+       │    ingest.apply_source(run_id, source_id, allow_deactivate)
+       │      upsert public.shops, catalog.shop_changes,
+       │      catalog.geocode_queue, безопасная деактивация
+       └─ ingest.cleanup() (ретеншен снапшотов и журналов)
 ```
 
-Дополнительно: импорт новых магазинов из CSV через Python-скрипт; страница
-документации рядом с приложением в CoGIS Portal с описанием формата CSV.
+Сеть изолирована: ошибка одной сети не мешает остальным и не удаляет данные.
+Сбор и запись разделены по транзакциям, чтобы не держать блокировки во время
+сетевых запросов.
 
 ## Карта проекта
 
 | Путь | Назначение |
 |---|---|
-| `scraper.py` | Парсеры трёх сетей: МодаМакс (`curl_cffi`), ЭкономСити (`cloudscraper`), Адзенне (обход ссылок магазинов). Плюс `get_profit_color()` — логика цвета по цене/скидке. |
-| `database.py` | Схема PostgreSQL (`init_db`), геокодинг адресов через Nominatim с ручными правками `CORRECTIONS`, синхронизация спарсенных данных (`save_to_db`: update/insert/delete). Точка входа для обновления данных. |
-| `db.py` | Подключение к PostgreSQL через `DATABASE_URL`, автосоздание базы (`ensure_database`). |
-| `migrate_sqlite_to_pg.py` | Одноразовый идемпотентный перенос данных из `shops.db` в PostgreSQL. |
-| `POSTGRES.md` | Шпаргалка по PostgreSQL: подключение, SQL, PostGIS, роли, дампы и восстановление. |
-| `README.md` | Краткое описание проекта, установка, запуск, текущий контур. |
-| `requirements.txt` | Прямые зависимости проекта с закреплёнными версиями (без Flask). |
-| `.env.example` | Шаблон `DATABASE_URL`. |
-| `.env` | Реальная строка подключения (игнорируется git). |
-| `.gitignore` | Исключает `venv/`, `.venv/`, `__pycache__/`, `shops.db`, `.env`, `.pg/`, `backups/`, `*.dump`. |
-| `shops.db` | Старая SQLite-база (32 строки). Архив/источник миграции, приложением не используется. |
-| `.pg/` | Портативный PostgreSQL 18, который использовался до установки системной службы. Не нужен для работы. |
-| `backups/` | Локальные дампы БД, в git не попадают. |
-| `Дорожная карта проекта.docx` | План развития проекта и заметки по аналитическим фичам на будущее. |
-| `venv/`, `__pycache__/` | Служебные каталоги, не редактировать. |
-| `qgis/` | QGIS-проект `secondhand_local.qgz`, стиль `secondhand_shops.qml`, превью и скрипт сборки `build_project.py`. |
-| `scripts/` (план) | Импорт CSV, служебные скрипты обновления и бэкапа. |
-| `sql/` (план) | Миграции схемы: геометрия, контакты, часы, фото. |
+| `sql/001_schema.sql` | Схемы, реестр источников, журналы, снапшоты, очередь геокодинга, новые поля `shops` |
+| `sql/002_py.sql` | PL/Python: `py.fetch`, `py.parse_modamax`, `py.parse_econom`, `py.parse_adzenne_listing`, `py.parse_adzenne_shop`, `py.color_for`, `py.classify_discount`, `py.normalize_address`, `py.city_of` |
+| `sql/003_backfill.sql` | Заполнение новых полей, уникальность, выравнивание identity, ручные координаты |
+| `sql/004_ingest.sql` | `ingest.stage_offer`, `log_change`, `collect_source`, `apply_source`, `run_all`, `health`, `fingerprint`, `cleanup` |
+| `sql/005_views.sql` | `v_shops_active`, `v_shops_all`, `v_last_runs`, `v_geocode_queue`, `v_parse_events` |
+| `scripts/apply_sql.ps1` | Применение миграций по порядку |
+| `scripts/install_plpython_deps.ps1` | Установка `beautifulsoup4` для Python 3.13 и права для NetworkService |
+| `scripts/run_ingest.ps1` | Запуск сбора с текстовым логом в `logs/` |
+| `scripts/geocode_export.py` | Экспорт очереди геокодинга в CSV (`;`, UTF-8 BOM) |
+| `scripts/geocode_import.py` | Импорт координат из CSV, проверка диапазона, история |
+| `db.py` | Подключение к PostgreSQL через `DATABASE_URL` |
+| `migrate_sqlite_to_pg.py` | Одноразовый перенос из `shops.db` |
+| `POSTGRES.md` | Шпаргалка по PostgreSQL/PostGIS |
+| `README.md` | Краткое описание, установка, запуск |
+| `qgis/` | `secondhand_local.qgz`, стиль, превью, `build_project.py` |
+| `py313_libs/` | Зависимости PL/Python (gitignored) |
+| `logs/` | Текстовые логи запусков (gitignored) |
+| `backups/` | Дампы (gitignored) |
+| `scraper.py`, `database.py` | Архив старого файлового сбора, не использовать |
 
 ## Модель данных
 
-Текущая таблица `public.shops`:
+`public.shops` (рабочая таблица):
 
-| Колонка | Тип | Примечание |
-|---|---|---|
-| `id` | bigint identity | PK |
-| `shop_name` | text NOT NULL | название сети |
-| `address` | text NOT NULL | адрес |
-| `discount` | text | текст акции |
-| `color` | text | `green` / `orange` / `red` / `gray` |
-| `lat` | double precision | широта |
-| `lon` | double precision | долгота |
-| `updated_at` | timestamptz | `CURRENT_TIMESTAMP` |
-| `geom` | geometry(Point, 4326) | вычисляется из `lon`/`lat`, GiST-индекс |
+| Колонка | Примечание |
+|---|---|
+| `id` | PK, identity |
+| `source_id` | сеть, FK на `catalog.shop_sources` |
+| `shop_name`, `address` | как на сайте |
+| `address_norm` | нормализованный ключ, уникален вместе с `source_id` |
+| `city` | канонический город (сейчас только Минск) |
+| `discount`, `color` | текст акции и цвет выгодности |
+| `discount_kind`, `discount_value`, `discount_percent` | структурированная скидка |
+| `lat`, `lon`, `geom` | координаты и вычисляемая геометрия (Point, 4326) |
+| `is_active`, `deactivated_at` | вместо удаления |
+| `first_seen_at`, `last_seen_at` | первое и последнее наблюдение |
+| `changed_at` | момент последнего изменения содержимого |
+| `updated_at` | момент последней проверки (совместимость с QGIS) |
+| `needs_geocode` | точка ждёт ручного геокодинга |
+| `source_url` | ссылка на страницу магазина/акции |
 
-Ограничение: `UNIQUE (shop_name, address)`.
+Ключевые таблицы:
 
-Запланированные поля: `city`, `source_url`, `checked_at`, `changed_at`,
-`is_active`, `deactivated_at`, `discount_percent`, `first_seen_at`.
+- `catalog.shop_sources` — реестр сетей, `min_rows` для проверки полноты;
+- `ingest.parse_runs`, `parse_run_sources`, `parse_events` — журнал прогонов;
+- `ingest.raw_pages` — снапшоты HTML (ретеншен 30 дней);
+- `ingest.staged_offers` — разобранные предложения прогона;
+- `catalog.shop_changes` — история изменений;
+- `catalog.geocode_queue` — точки на ручной геокодинг;
+- `catalog.geocode_overrides` — ручные координаты (бывшие `CORRECTIONS`).
 
-Запланированные дочерние таблицы (множественные значения, отношения QGIS → CoGIS):
-
-- `shop_contacts` — телефоны, email, сайт, соцсети; тип и значение;
-- `shop_hours` — день недели, открытие/закрытие, выходной, примечание;
-- `shop_photos` — URL фото, подпись, порядок, основное.
+Запланированные дочерние таблицы: `shop_contacts`, `shop_hours`, `shop_photos`.
 
 ## Поток данных
 
 ```
-scraper.py (3 сайта)
-      ↓ список {shop_name, address, discount, color}
-database.save_to_db()
-      ↓ дедупликация пар (shop_name, address)
-      ↓ геокодинг новых адресов (Nominatim + CORRECTIONS)
-PostgreSQL: secondhand_map.public.shops (+ geom)
-      ↓
-QGIS  →  .qgz  →  CoGIS Server  →  CoGIS Portal / Mobile
-```
-
-Импорт CSV (план): `shops_import.csv` → Python-скрипт → проверка → upsert в БД.
-Экспорт не требуется на текущем этапе.
-
-## API
-
-HTTP-API больше нет: Flask удалён. Данные отдаются QGIS/CoGIS напрямую из
-PostgreSQL/PostGIS. Не возвращать Flask и `/api/shops` без явной просьбы.
-
-## Основные команды
-
-```powershell
-# обновление данных с сайтов (парсинг + запись в PostgreSQL)
-.\venv\Scripts\python.exe database.py
-
-# перенос из shops.db (создаст БД и таблицу при необходимости)
-.\venv\Scripts\python.exe migrate_sqlite_to_pg.py
-
-# пересобрать QGIS-проект (PyQGIS, пароль в проект не пишется)
-& 'C:\Program Files\QGIS 3.42.3\bin\python-qgis.bat' qgis\build_project.py
-
-# подключиться к базе
-$url = (Get-Content .env | Where-Object { $_ -like 'DATABASE_URL=*' } | Select-Object -First 1) -split '=', 2 | Select-Object -Last 1
-& 'F:\PostgreSQL\18\bin\psql.exe' $url
-
-# дамп с геометрией
-& 'F:\PostgreSQL\18\bin\pg_dump.exe' $url -Fc --no-owner --no-privileges -f backups/secondhand_map.dump
-
-# проверить службу PostgreSQL
-Get-Service postgresql-x64-18
-
-# проверить PostGIS и геометрию
-& 'F:\PostgreSQL\18\bin\psql.exe' $url -c "SELECT postgis_full_version(); SELECT count(*), count(geom) FROM shops;"
+py.fetch (urllib, 3 сети) → raw_pages
+        ↓
+py.parse_* (BeautifulSoup) → staged_offers (+ причины отбраковки)
+        ↓
+ingest.apply_source → public.shops + shop_changes + geocode_queue
+        ↓
+v_shops_active → QGIS → CoGIS Server → CoGIS Portal / Mobile
 ```
 
 ## Правила работы
 
-1. Запускать Python только из `venv\Scripts\python.exe`.
-2. Перед изменениями смотреть `git status` — в рабочем дереве могут быть
-   незакоммиченные правки пользователя, их нельзя затирать.
-3. Не коммитить `.env`, `.pg/`, `shops.db`, `venv/`, `backups/`, `*.dump`.
-4. Не добавлять аналитику/Вороного без явной просьбы.
-5. В `scraper.py` есть обход битой системной переменной `CURL_CA_BUNDLE`
-   (подмена на `certifi`), не удалять его: иначе `requests`/`cloudscraper`
-   падают с ошибкой TLS.
-6. Пароль PostgreSQL не выводить в чат и не хардкодить в файлах.
-7. После изменений в коде проверять `py_compile`. После изменений схемы —
-   проверять данные запросом к `shops` и наличие `geom`.
-8. Не удалять расширение PostGIS и вычисляемую колонку `geom`: на них
-   завязаны QGIS и CoGIS.
-9. Не возвращать Flask/Leaflet без явной просьбы: production-витрина — CoGIS.
-10. Для публичного интерфейса указывать, что геокодирование выполнено по
-    данным OSM (Nominatim).
+1. Сбор данных — только через `CALL ingest.run_all(...)`; не возвращать
+   файловый `database.py` в работу.
+2. Не менять `py313_libs` вручную: зависимости ставятся
+   `scripts/install_plpython_deps.ps1`, версии — в `requirements-plpython.txt`.
+3. Перед изменениями смотреть `git status` — в дереве могут быть правки
+   пользователя.
+4. Не коммитить `.env`, `.pg/`, `shops.db`, `venv/`, `backups/`, `*.dump`,
+   `logs/`, `py313_libs/`, `exports/`.
+5. Не удалять расширение PostGIS и вычисляемую колонку `geom`.
+6. Не выводить пароль PostgreSQL в чат и не хардкодить его в файлах.
+7. Не возвращать Flask/HTTP-API без явной просьбы: витрина — QGIS/CoGIS.
+8. После изменений SQL — применять миграции и проверять:
+   `SELECT * FROM ingest.health();`, `SELECT ingest.fingerprint();`.
+9. Никаких `DELETE` магазинов из парсера: только `is_active = false` и
+   только при полной выдаче сети.
+10. Для публичного интерфейса указывать геокодирование по данным OSM
+    (Nominatim) и attribution OpenStreetMap.
+11. `plpython3u` — недоверенный язык: функции создаёт только суперпользователь.
+12. В PL/Python нельзя присваивать переменной с именем аргумента — это даёт
+    `UnboundLocalError`. Использовать другие имена (`hdr`, `text` и т. п.).
+
+## Основные команды
+
+```powershell
+$url = (Get-Content .env | Where-Object { $_ -like 'DATABASE_URL=*' } | Select-Object -First 1) -split '=', 2 | Select-Object -Last 1
+
+# применить миграции (идемпотентно)
+powershell -NoProfile -File scripts\apply_sql.ps1
+
+# обновить данные (полный прогон)
+powershell -NoProfile -File scripts\run_ingest.ps1
+& 'F:\PostgreSQL\18\bin\psql.exe' $url -c "CALL ingest.run_all('manual'::text);"
+
+# состояние и журнал
+& 'F:\PostgreSQL\18\bin\psql.exe' $url -c "SELECT * FROM ingest.health(); SELECT * FROM public.v_last_runs;"
+& 'F:\PostgreSQL\18\bin\psql.exe' $url -c "SELECT * FROM ingest.parse_events ORDER BY ts DESC LIMIT 20;"
+
+# ручной геокодинг
+.\venv\Scripts\python.exe scripts\geocode_export.py
+.\venv\Scripts\python.exe scripts\geocode_import.py --file exports\geocode_queue.csv --dry-run
+
+# пересобрать QGIS-проект
+& 'C:\Program Files\QGIS 3.42.3\bin\python-qgis.bat' qgis\build_project.py
+
+# дамп с геометрией
+& 'F:\PostgreSQL\18\bin\pg_dump.exe' $url -Fc --no-owner --no-privileges -f backups/secondhand_map.dump
+```
 
 ## Известные проблемы и технический долг
 
-1. **Опасная логика удаления.** `save_to_db()` удаляет из БД все пары, которых
-   нет в текущей выдаче парсера. Если одна сеть временно недоступна и вернула
-   пустой список, все её магазины будут удалены. Исправить до запуска по cron:
-   деактивировать только сети, которые в этом запуске реально отдали данные.
-2. **МодаМакс не попадает в базу** — парсер есть, но результат пустой;
-   вероятно, изменилась вёрстка или сайт блокирует запросы.
-3. Nominatim ограничивает частоту запросов; для новых адресов используется
-   `time.sleep(1)` и ручные координаты в `CORRECTIONS`.
-4. ЭкономСити склеивает адреса и скидки по индексу — при расхождении списков
-   данные могут «съехать».
-5. У Адзенне не проверяется `today_cell is None` перед `get()`; ошибка ловится
-   общим `except`, и магазин молча теряется.
-6. Нет тестов и CI.
-7. Периодический запуск и cron на VM ещё не настроены.
-8. Контакты, часы работы и фото магазинов пока не собираются.
-9. Импорт CSV и страница документации в CoGIS Portal ещё не сделаны.
-10. QGIS-проект, публикация в CoGIS и приложение в Portal ещё не сделаны.
-11. `updated_at` меняется при каждом запуске парсера; после добавления
-    `checked_at`/`changed_at` разделить «проверено» и «изменено».
+1. Расписание появится вместе с переносом базы на облачную VM (системный
+   cron). Локально сбор запускается вручную; Планировщик задач Windows не
+   используем.
+2. Координаты МодаМакс проверены пользователем в QGIS 02.12.2026 — визуально
+   корректны. Геокодинг новых точек ручной, координаты стоит проверять при
+   добавлении.
+3. Кросс-сетевые дубли: «Игуменский тракт, 16» и «Голодеда, 21/1» есть и у
+   МодаМакс, и у ЭкономСити. Дедупликация по физическим точкам не сделана.
+4. Нормализация адресов стабильна внутри сети, но разные написания между
+   сетями (ул./вул., Минск/Мiнск) не всегда сводятся к одному ключу.
+5. Импорт CSV новых магазинов (Этап C) не сделан; есть только геокодинг CSV.
+6. Контакты, часы работы и фото магазинов не собираются.
+7. Нет тестов и CI. Функции парсеров проверялись на живых страницах и вручную.
+8. Публикация в CoGIS (Server/Portal/Mobile) не сделана.
+9. PL/Python зависит от системного Python 3.13 и пути `py313_libs`; при
+   обновлении Python или переносе на VM требуется проверка `py.self_test`
+   (пока нет — проверять `SELECT py.fetch(...)`).
+10. `raw_pages` хранит HTML открытым текстом; ретеншен 30 дней настроен, но
+    объём растёт (~2,8 МБ на прогон).
+11. Эмодзи из акций Адзенне сохраняются только в `staged_offers.raw`;
+    в `shops.discount` они вырезаны, чтобы не ломать отображение.
+12. `updated_at` меняется каждый прогон, `changed_at` — только при изменении
+    содержимого. Не путать.
 
-## План развития (принятые этапы)
+## План развития
 
-### Этап A. Быстрый пилот на локальной машине
+### Этап A. Локальный пилот — сделан
 
-1. PostGIS установлен, `geom` и GiST-индекс созданы.
-2. Подключить QGIS к PostgreSQL, добавить слой `shops`. — **сделано**
-   (`qgis/build_project.py`, слой из `public.shops`).
-3. Стилизация: иконки по сетям, цвет по `color`, подписи, display name,
-   русские алиасы полей, метаданные и attribution OSM/Nominatim. — **сделано**.
-4. Сохранить `qgis/secondhand_local.qgz`. — **сделано** (плюс стиль
-   `qgis/secondhand_shops.qml` и превью `qgis/preview_points.png`).
-5. После завершения локальной работы — дамп БД, развернуть на VM, переписать
-   подключение в проекте, загрузить QGS в CoGIS Server.
-6. Собрать приложение в CoGIS Portal: карта, фильтры, карточки.
+PostGIS, QGIS-проект, стиль, подписи, алиасы, публикация подготовлена.
 
-### Этап B. Модель под карточки
+### Этап B. Модель под карточки — частично
 
-Дочерние таблицы `shop_contacts`, `shop_hours`, `shop_photos`; поля `city`,
-`source_url`, `checked_at`, `changed_at`, `is_active`, `discount_percent`,
-`first_seen_at`. Отношения QGIS → CoGIS для карточек. Фото хранить на сервере.
+Сделано: `city`, `is_active`, `first_seen_at`, `last_seen_at`, `changed_at`,
+`discount_*`, история изменений, очередь геокодинга.
+Осталось: `shop_contacts`, `shop_hours`, `shop_photos`, фото на сервере.
 
-### Этап C. Импорт CSV
+### Этап C. Импорт CSV новых магазинов
 
-Только импорт новых магазинов. Формат CSV (UTF-8, разделитель `;`, списки
-через `|`) и правила валидации описать на странице документации рядом с
-приложением в CoGIS Portal. Скрипт: `--dry-run`, отчёт по строкам,
-геокодинг при отсутствии координат, upsert по `(shop_name, address)`.
+Отдельный этап после запуска сбора. Формат: UTF-8, `;`, списки через `|`.
+Нужны `--dry-run`, отчёт по строкам, геокодинг при отсутствии координат,
+upsert по `(source_id, address_norm)`, страница документации в CoGIS Portal.
 
-### Этап D. Надёжный сбор данных
+### Этап D. Надёжный сбор — в основном сделан
 
-Исправить удаление, изолировать парсеры, добавить `parse_runs` и логи,
-починить или исключить МодаМакс, кеш геокодинга, advisory lock, сбор
-контактов/часов/фото со страниц магазинов.
+Сделано: деактивация вместо удаления, изоляция сетей, журнал прогонов,
+снапшоты HTML, advisory lock, ручной геокодинг, ретеншен.
+Осталось: настроить cron при переносе на VM.
 
 ### Этап E. Перенос на VM и cron
 
-PostgreSQL + PostGIS на VM рядом с CoGIS, `pg_dump`/`pg_restore`, роли
-`parser` (запись) и `cogis_ro` (чтение), cron, бэкапы, health-check,
-переключение QGIS-проекта на прод-БД и перепубликация.
+PostgreSQL + PostGIS на VM рядом с CoGIS, роли `parser` (запись) и
+`cogis_ro` (чтение), перенос `py313_libs` и правка пути в `sql/002_py.sql`,
+расписание, бэкапы, health-check, переключение QGIS на прод-базу.
 
 ### Этап F. QA и документация
 
-Проверка 32 точек, стилей, карточек, фильтров и мобильной версии; сценарий
-отказа сети; обновление `README.md`, `POSTGRES.md`, `AGENTS.md`; runbook;
-тесты и CI.
+Проверка 56 точек, стилей и карточек; сценарии отказа сети; тесты и CI;
+обновление README/POSTGRES/AGENTS; runbook.
 
 ## В начале новой сессии
 
 1. Прочитать этот файл.
-2. Проверить `git status` и что служба PostgreSQL запущена.
-3. Проверить данные и PostGIS:
-   `SELECT shop_name, count(*) FROM shops GROUP BY shop_name;`
-   `SELECT count(*), count(geom) FROM shops;`
-4. Уточнить у пользователя задачу и не менять поведение, о котором не просили.
+2. Проверить `git status` и службу PostgreSQL.
+3. Проверить данные и состояние сбора:
+   `SELECT * FROM ingest.health();`
+   `SELECT src.code, count(*) FROM shops s JOIN catalog.shop_sources src ON src.id=s.source_id GROUP BY 1;`
+   `SELECT count(*), count(geom) FROM shops WHERE is_active;`
+4. Уточнить задачу и не менять поведение, о котором не просили.

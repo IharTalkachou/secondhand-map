@@ -80,10 +80,21 @@ FIELD_ALIASES = {
     "id": "ID",
     "shop_name": "Сеть",
     "address": "Адрес",
+    "city": "Город",
     "discount": "Акция / скидка",
     "color": "Выгодность (цвет)",
+    "discount_kind": "Тип скидки",
+    "discount_value": "Значение скидки",
+    "discount_percent": "Скидка, %",
     "lat": "Широта",
     "lon": "Долгота",
+    "is_active": "Активен",
+    "source_url": "Источник",
+    "first_seen_at": "Впервые обнаружен",
+    "last_seen_at": "Последняя проверка",
+    "changed_at": "Изменено",
+    "deactivated_at": "Деактивирован",
+    "needs_geocode": "Нужен геокодинг",
     "updated_at": "Обновлено",
     "geom": "Геометрия",
 }
@@ -205,6 +216,9 @@ def build_layer(params: dict, authcfg: str | None) -> QgsVectorLayer:
     if not layer.isValid():
         raise SystemExit(f"Слой не загрузился. URI: {uri.uri(False)}")
 
+    # На карте показываем только активные точки с координатами
+    layer.setSubsetString('"is_active" AND "geom" IS NOT NULL')
+
     log(f"слой загружен, объектов: {layer.dataProvider().featureCount()}")
     return layer
 
@@ -232,12 +246,13 @@ def make_symbol(shape: str) -> QgsMarkerSymbol:
 def apply_style(layer: QgsVectorLayer) -> None:
     """Настраивает категоризированный стиль по сетям."""
     categories = [
+        QgsRendererCategory("МодаМакс", make_symbol("triangle"), "МодаМакс"),
         QgsRendererCategory("ЭкономСити", make_symbol("circle"), "ЭкономСити"),
         QgsRendererCategory("Адзенне", make_symbol("square"), "Адзенне"),
     ]
     renderer = QgsCategorizedSymbolRenderer("shop_name", categories)
     layer.setRenderer(renderer)
-    log("стиль применён (круг — ЭкономСити, квадрат — Адзенне)")
+    log("стиль применён (треугольник — МодаМакс, круг — ЭкономСити, квадрат — Адзенне)")
 
 
 def apply_labels(layer: QgsVectorLayer) -> None:
